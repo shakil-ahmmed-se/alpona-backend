@@ -1,0 +1,1099 @@
+openapi: 3.1.0
+info:
+  title: Alpona Commerce API
+  version: 1.1.0
+  description: >
+    Complete REST contract shared between the Alpona React frontend
+    (src/services/repositories/http/httpRepositories.ts) and the standalone backend
+    project (NestJS/Express + PostgreSQL recommended).
+    All monetary values are integer poisha (100 poisha = 1 BDT).
+    Use VITE_DATA_SOURCE="api" and VITE_API_BASE_URL on the frontend to connect.
+servers:
+  - url: https://api.alpona.example.com/api/v1
+    description: Production Backend API
+  - url: http://localhost:4000/api/v1
+    description: Local Backend API
+
+tags:
+  - name: Auth
+  - name: Outlets
+  - name: Catalog
+  - name: Cart
+  - name: Checkout & Payments
+  - name: Orders
+  - name: Invoices
+  - name: Inventory
+  - name: Customers
+  - name: Coupons & Marketing
+  - name: Reviews & Returns
+  - name: Support & Growth
+  - name: Reports
+  - name: Settings
+  - name: F-Commerce
+  - name: Webhooks
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+paths:
+  # ──────────────────── Auth ────────────────────
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate staff or customer user with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: AuthContext ({ user, token, expiresAt })
+        "401":
+          description: Invalid credentials
+
+  /auth/otp/send:
+    post:
+      tags: [Auth]
+      summary: Send 6-digit SMS OTP to a normalized Bangladesh mobile number (01XXXXXXXXX)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string, example: "01711998877" }
+      responses:
+        "200":
+          description: OTP dispatched (rate-limited per phone & IP)
+        "429":
+          description: Too many OTP requests
+
+  /auth/otp/verify:
+    post:
+      tags: [Auth]
+      summary: Verify SMS OTP and issue AuthContext (creates customer account if new)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code]
+              properties:
+                phone: { type: string, example: "01711998877" }
+                code: { type: string, example: "123456" }
+      responses:
+        "200":
+          description: AuthContext ({ user, token, expiresAt })
+        "401":
+          description: Invalid or expired OTP
+
+  /auth/google:
+    post:
+      tags: [Auth]
+      summary: Exchange Google OAuth ID token for Alpona AuthContext
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idToken]
+              properties:
+                idToken: { type: string }
+      responses:
+        "200":
+          description: AuthContext ({ user, token, expiresAt })
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      summary: Return current AuthContext (user, role, outletIds, token expiry)
+      responses:
+        "200":
+          description: Current AuthContext
+        "401":
+          description: Missing or expired token
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      summary: Revoke current refresh token / server session
+      responses:
+        "204":
+          description: Logged out
+
+  # ──────────────────── Outlets & Zones ────────────────────
+  /outlets:
+    get:
+      tags: [Outlets]
+      summary: List active outlets (public pickup options + scoped staff view)
+      responses:
+        "200":
+          description: Array of Outlet objects
+    post:
+      tags: [Outlets]
+      security: [{ bearerAuth: [] }]
+      summary: Create outlet (requires settings:outlets:manage)
+      responses:
+        "201":
+          description: Outlet created
+
+  /outlets/{id}:
+    patch:
+      tags: [Outlets]
+      security: [{ bearerAuth: [] }]
+      summary: Toggle outlet active status or update branch details (requires settings:outlets:manage)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                isActive: { type: boolean }
+      responses:
+        "200":
+          description: Updated Outlet
+
+  /delivery-zones:
+    get:
+      tags: [Outlets]
+      summary: List Bangladesh delivery zones, fees (poisha), ETAs, and free-shipping thresholds
+      responses:
+        "200":
+          description: Array of DeliveryZone objects
+
+  /delivery-zones/{id}:
+    patch:
+      tags: [Outlets]
+      security: [{ bearerAuth: [] }]
+      summary: Update delivery zone fee or free-above threshold (requires settings:payments:manage)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                feePoisha: { type: integer }
+                freeAbovePoisha: { type: integer, nullable: true }
+      responses:
+        "200":
+          description: Updated DeliveryZone
+
+  # ──────────────────── Catalog ────────────────────
+  /categories:
+    get:
+      tags: [Catalog]
+      summary: List hierarchical categories (parentId null for top-level)
+      responses:
+        "200":
+          description: Array of Category objects
+
+  /catalog/index:
+    get:
+      tags: [Catalog]
+      summary: Return lightweight index of all products and variants (used by Back-Office POS/Inventory)
+      responses:
+        "200":
+          description: "{ products: Product[], variants: Variant[] }"
+
+  /products:
+    get:
+      tags: [Catalog]
+      summary: Paginated catalog listing matching buildProductListQuery() in httpQueryBuilders.ts
+      parameters:
+        - name: category
+          in: query
+          schema: { type: string }
+          description: Omitted when "all"
+        - name: color
+          in: query
+          schema: { type: string }
+        - name: size
+          in: query
+          schema: { type: string }
+        - name: inStockOnly
+          in: query
+          schema: { type: boolean }
+        - name: discountedOnly
+          in: query
+          schema: { type: boolean }
+        - name: minPricePoisha
+          in: query
+          schema: { type: integer, minimum: 0 }
+        - name: maxPricePoisha
+          in: query
+          schema: { type: integer, minimum: 0 }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [popular, newest, price_asc, price_desc] }
+        - name: q
+          in: query
+          schema: { type: string }
+          description: Search query (use PostgreSQL pg_trgm for typo tolerance)
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 12 }
+      responses:
+        "200":
+          description: "{ items: Product[], total: number, fuzzyMatched?: boolean, stockByProduct?: Record<string, { available: number, status: 'in_stock'|'low_stock'|'out_of_stock' }> }"
+    post:
+      tags: [Catalog]
+      security: [{ bearerAuth: [] }]
+      summary: Create product (requires catalog:create)
+      responses:
+        "201":
+          description: Product created
+
+  /products/with-variants:
+    post:
+      tags: [Catalog]
+      security: [{ bearerAuth: [] }]
+      summary: Create product + color/size variant matrix + outlet inventory (requires catalog:create)
+      responses:
+        "201":
+          description: ProductDetailAggregate created
+
+  /products/{id}:
+    patch:
+      tags: [Catalog]
+      security: [{ bearerAuth: [] }]
+      summary: Update product EN/BN names, pricing, fabric, tags, or publish flag (requires catalog:update)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated Product
+
+  /products/{slug}:
+    get:
+      tags: [Catalog]
+      summary: Fetch product detail, color-keyed images, variants & per-outlet stock
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: ProductDetailAggregate
+        "404":
+          description: Product not found
+
+  # ──────────────────── Cart & Checkout ────────────────────
+  /cart/validate:
+    post:
+      tags: [Cart]
+      summary: Server-side authoritative validation of variant stock, prices, delivery zone, VAT & coupon
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items, deliveryZoneId]
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [variantSku, qty]
+                    properties:
+                      variantSku: { type: string }
+                      qty: { type: integer, minimum: 1 }
+                couponCode: { type: string, nullable: true }
+                deliveryZoneId: { type: string }
+                pickupOutletId: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Validated CartSummary (integer poisha)
+
+  /checkout:
+    post:
+      tags: [Checkout & Payments]
+      summary: Create order atomically with idempotency key and reserve outlet stock (15m TTL)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201":
+          description: "{ order: Order, initialAttempt: PaymentAttempt | null }"
+        "409":
+          description: Insufficient stock, COD blocked, or duplicate conflict
+
+  /payments/initiate:
+    post:
+      tags: [Checkout & Payments]
+      summary: Initiate real sandbox/live session for bKash or SSLCommerz (Nagad / Cards)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, provider]
+              properties:
+                orderId: { type: string }
+                provider: { type: string, enum: [bkash, sslcommerz] }
+                channelHint: { type: string, enum: [bkash, nagad, card] }
+                advanceOnlyPoisha:
+                  type: integer
+                  description: Optional partial advance amount for risky COD orders
+      responses:
+        "200":
+          description: "{ attempt: PaymentAttempt, redirectUrl: string }"
+
+  /payments/verify:
+    post:
+      tags: [Checkout & Payments]
+      summary: Server-verified payment confirmation (idempotent stock deduction on SUCCESS)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, attemptId]
+              properties:
+                orderId: { type: string }
+                attemptId: { type: string }
+                gatewayToken: { type: string }
+      responses:
+        "200":
+          description: "{ order: Order, attempt: PaymentAttempt }"
+
+  /payments/retry:
+    post:
+      tags: [Checkout & Payments]
+      summary: Retry failed payment or switch pending order to COD
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId]
+              properties:
+                orderId: { type: string }
+                nextPaymentMethod: { type: string, enum: [bkash, sslcommerz, cod] }
+      responses:
+        "200":
+          description: "{ order: Order, attempt: PaymentAttempt | null }"
+
+  # ──────────────────── Orders ────────────────────
+  /orders:
+    get:
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      summary: List orders matching buildOrderListQuery() (auto-scoped by role/outletIds/customerId)
+      parameters:
+        - name: outletId
+          in: query
+          schema: { type: string }
+          description: Omitted when "ALL"
+        - name: fulfillmentStatus
+          in: query
+          schema:
+            type: string
+            enum: [pending, confirmed, packed, shipped, delivered, cancelled, returned, refunded]
+        - name: channel
+          in: query
+          schema: { type: string, enum: [web, pos, facebook, whatsapp, instagram, phone] }
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Array of scoped Order objects
+
+  /orders/staff:
+    post:
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      summary: Staff POS / Social quick-order entry with role discount ceiling (requires order:create:social)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201":
+          description: OrderTrackingBundle
+
+  /orders/track:
+    get:
+      tags: [Orders]
+      summary: Public order tracking lookup by orderNumber and recipient phone
+      parameters:
+        - name: orderNumber
+          in: query
+          required: true
+          schema: { type: string }
+        - name: phone
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OrderTrackingBundle
+        "404":
+          description: Order not found
+
+  /orders/track/cancel:
+    post:
+      tags: [Orders]
+      summary: Customer self-service cancellation before dispatch (releases reservation / restocks)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderNumber, phone]
+              properties:
+                orderNumber: { type: string }
+                phone: { type: string }
+                reason: { type: string }
+      responses:
+        "200":
+          description: Updated OrderTrackingBundle
+        "409":
+          description: Order already packed/shipped and cannot be cancelled
+
+  /orders/{id}:
+    get:
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      summary: Fetch single scoped Order by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Order
+
+  /orders/{id}/bundle:
+    get:
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      summary: Fetch Order + Outlet + PaymentAttempts + Invoice + Shipment bundle
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OrderTrackingBundle
+
+  /orders/{id}/status:
+    patch:
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      summary: Transition fulfillment status (validated state machine + audit log)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string }
+      responses:
+        "200":
+          description: Updated Order
+
+  /orders/{id}/collect-cod:
+    post:
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      summary: Record COD cash receipt and mark order Paid (requires payment:collect_cod)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated Order
+
+  /orders/{id}/courier:
+    post:
+      tags: [F-Commerce]
+      security: [{ bearerAuth: [] }]
+      summary: Book courier consignment via Pathao / Steadfast / REDX / SelfPickup
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [courierPartner]
+              properties:
+                courierPartner: { type: string, enum: [pathao, steadfast, redx, self_pickup] }
+      responses:
+        "201":
+          description: Shipment created
+
+  /orders/{id}/reconcile-cod:
+    post:
+      tags: [F-Commerce]
+      security: [{ bearerAuth: [] }]
+      summary: Reconcile courier COD settlement
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: "{ order: Order, shipment: Shipment }"
+
+  /orders/{id}/refund:
+    post:
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      summary: Issue refund & credit note with optional restock (enforces role refund ceiling)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amountPoisha, reason]
+              properties:
+                amountPoisha: { type: integer, minimum: 1 }
+                reason: { type: string }
+                restock: { type: boolean, default: true }
+      responses:
+        "201":
+          description: Refund credit note created
+
+  /shipments:
+    get:
+      tags: [F-Commerce]
+      security: [{ bearerAuth: [] }]
+      summary: List scoped courier shipments (outletId omitted when ALL)
+      parameters:
+        - name: outletId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Array of Shipment objects
+
+  /invoices/{orderId}:
+    get:
+      tags: [Invoices]
+      security: [{ bearerAuth: [] }]
+      summary: Retrieve outlet-prefixed invoice data for A4 / 80mm thermal print
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Invoice object
+
+  # ──────────────────── Inventory ────────────────────
+  /inventory:
+    get:
+      tags: [Inventory]
+      security: [{ bearerAuth: [] }]
+      summary: Variant-by-outlet inventory matrix (outletId omitted when ALL)
+      parameters:
+        - name: outletId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Array of InventoryItem objects
+
+  /inventory/movements:
+    get:
+      tags: [Inventory]
+      security: [{ bearerAuth: [] }]
+      summary: Immutable stock ledger movements (outletId omitted when ALL)
+      parameters:
+        - name: outletId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Array of StockMovement objects
+
+  /inventory/adjust:
+    post:
+      tags: [Inventory]
+      security: [{ bearerAuth: [] }]
+      summary: Adjust onHand stock with mandatory reason & ledger entry (requires inventory:adjust)
+      responses:
+        "200":
+          description: Updated InventoryItem
+
+  /inventory/transfers:
+    get:
+      tags: [Inventory]
+      security: [{ bearerAuth: [] }]
+      summary: List inter-outlet stock transfers (outletId omitted when ALL)
+      parameters:
+        - name: outletId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Array of StockTransfer objects
+    post:
+      tags: [Inventory]
+      security: [{ bearerAuth: [] }]
+      summary: Request inter-outlet stock transfer
+      responses:
+        "201":
+          description: StockTransfer created
+
+  /inventory/transfers/{id}/transition:
+    patch:
+      tags: [Inventory]
+      security: [{ bearerAuth: [] }]
+      summary: Approve, dispatch (in_transit), receive, or reject transfer atomically
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [approved, in_transit, received, rejected] }
+      responses:
+        "200":
+          description: Updated StockTransfer
+
+  # ──────────────────── Customers & Addresses ────────────────────
+  /customers:
+    get:
+      tags: [Customers]
+      security: [{ bearerAuth: [] }]
+      summary: List customers with LTV and COD risk flags
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Array of Customer objects
+
+  /customers/by-phone/{phone}:
+    get:
+      tags: [Customers]
+      security: [{ bearerAuth: [] }]
+      summary: Lookup customer CRM profile and COD risk by BD mobile number
+      parameters:
+        - name: phone
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Customer or null
+
+  /customers/{id}:
+    patch:
+      tags: [Customers]
+      security: [{ bearerAuth: [] }]
+      summary: Update customer CRM notes and tags (requires customer:update)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated Customer
+
+  /customers/{id}/block:
+    patch:
+      tags: [Customers]
+      security: [{ bearerAuth: [] }]
+      summary: Block or unblock customer COD eligibility (requires customer:block)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [isBlocked]
+              properties:
+                isBlocked: { type: boolean }
+                reason: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Updated Customer
+
+  /addresses:
+    get:
+      tags: [Customers]
+      security: [{ bearerAuth: [] }]
+      summary: List authenticated customer's saved BD addresses
+      responses:
+        "200":
+          description: Array of CustomerAddress objects
+    post:
+      tags: [Customers]
+      security: [{ bearerAuth: [] }]
+      summary: Save new delivery address for authenticated customer
+      responses:
+        "201":
+          description: CustomerAddress created
+
+  /addresses/{id}:
+    delete:
+      tags: [Customers]
+      security: [{ bearerAuth: [] }]
+      summary: Remove a saved customer address
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Deleted
+
+  # ──────────────────── Coupons & Marketing ────────────────────
+  /coupons:
+    get:
+      tags: [Coupons & Marketing]
+      security: [{ bearerAuth: [] }]
+      summary: List all promo coupons (requires catalog:update or settings:payments:manage)
+      responses:
+        "200":
+          description: Array of Coupon objects
+    post:
+      tags: [Coupons & Marketing]
+      security: [{ bearerAuth: [] }]
+      summary: Create promo coupon (percent or fixed_poisha)
+      responses:
+        "201":
+          description: Coupon created
+
+  /coupons/{id}:
+    patch:
+      tags: [Coupons & Marketing]
+      security: [{ bearerAuth: [] }]
+      summary: Activate/pause or update coupon expiry & limits
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated Coupon
+
+  /flash-sales/active:
+    get:
+      tags: [Coupons & Marketing]
+      summary: Return currently active flash sale banner & end timestamp
+      responses:
+        "200":
+          description: Active FlashSale or null
+
+  # ──────────────────── Reviews & Returns ────────────────────
+  /reviews:
+    get:
+      tags: [Reviews & Returns]
+      summary: List visible reviews for a product (or all reviews for admin moderation)
+      parameters:
+        - name: productId
+          in: query
+          schema: { type: string }
+        - name: includeHidden
+          in: query
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: Array of ProductReview objects
+    post:
+      tags: [Reviews & Returns]
+      summary: Submit product review with optional uploaded photo URL (multipart/signed URL)
+      responses:
+        "201":
+          description: Review created (verifiedPurchase computed server-side from delivered orders)
+
+  /reviews/{id}/reply:
+    patch:
+      tags: [Reviews & Returns]
+      security: [{ bearerAuth: [] }]
+      summary: Save official Alpona store reply on a review
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated review
+
+  /reviews/{id}:
+    patch:
+      tags: [Reviews & Returns]
+      security: [{ bearerAuth: [] }]
+      summary: Hide or show review in storefront
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated review
+    delete:
+      tags: [Reviews & Returns]
+      security: [{ bearerAuth: [] }]
+      summary: Delete review permanently
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Deleted
+
+  /returns:
+    get:
+      tags: [Reviews & Returns]
+      security: [{ bearerAuth: [] }]
+      summary: List customer return/exchange requests (staff sees scoped outlet)
+      responses:
+        "200":
+          description: Array of ReturnRequest objects
+    post:
+      tags: [Reviews & Returns]
+      summary: Submit customer return/exchange request by orderNumber + phone or auth token
+      responses:
+        "201":
+          description: ReturnRequest created
+
+  # ──────────────────── Support, Loyalty & Growth ────────────────────
+  /support/contact:
+    post:
+      tags: [Support & Growth]
+      summary: Persist customer contact form inquiry and notify support team
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, contact, message]
+              properties:
+                name: { type: string }
+                contact: { type: string }
+                message: { type: string }
+      responses:
+        "201":
+          description: Inquiry recorded
+
+  /newsletter:
+    post:
+      tags: [Support & Growth]
+      summary: Subscribe email address to newsletter list
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "201":
+          description: Subscribed
+        "409":
+          description: Email already subscribed
+
+  /loyalty/me:
+    get:
+      tags: [Support & Growth]
+      security: [{ bearerAuth: [] }]
+      summary: Fetch authenticated customer's loyalty points, tier, and ledger history
+      responses:
+        "200":
+          description: "{ points, qualifyingSpendPoisha, tier, nextTierPoints }"
+
+  # ──────────────────── Settings, Staff, Reports & Audit ────────────────────
+  /settings:
+    get:
+      tags: [Settings]
+      summary: Get global VAT, max qty per variant, COD threshold, and reservation TTL settings
+      responses:
+        "200":
+          description: PlatformSettings
+    patch:
+      tags: [Settings]
+      security: [{ bearerAuth: [] }]
+      summary: Update global settings (requires settings:payments:manage)
+      responses:
+        "200":
+          description: Updated PlatformSettings
+
+  /staff:
+    get:
+      tags: [Settings]
+      security: [{ bearerAuth: [] }]
+      summary: List staff accounts (requires settings:users:manage)
+      responses:
+        "200":
+          description: Array of staff User objects
+    post:
+      tags: [Settings]
+      security: [{ bearerAuth: [] }]
+      summary: Create staff user with role & outlet assignments
+      responses:
+        "201":
+          description: Created User
+
+  /staff/{id}:
+    patch:
+      tags: [Settings]
+      security: [{ bearerAuth: [] }]
+      summary: Update staff role, assigned outletIds, or active flag
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { type: string, enum: [customer, sales, manager, admin] }
+                outletIds:
+                  type: array
+                  items: { type: string }
+                isActive: { type: boolean }
+      responses:
+        "200":
+          description: Updated User
+
+  /reports/summary:
+    get:
+      tags: [Reports]
+      security: [{ bearerAuth: [] }]
+      summary: Role- and outlet-scoped KPI summary, channel attribution & CSV export
+      responses:
+        "200":
+          description: ReportSummary
+
+  /fcommerce/share-link:
+    post:
+      tags: [F-Commerce]
+      summary: Generate variant deep-link with UTM attribution and chat quote text
+      responses:
+        "200":
+          description: Shareable URL + bilingual Messenger/WhatsApp copy
+
+  /audit-logs:
+    get:
+      tags: [Settings]
+      security: [{ bearerAuth: [] }]
+      summary: Query immutable audit logs (requires audit:read)
+      responses:
+        "200":
+          description: Array of AuditLog entries
+
+  # ──────────────────── External Webhooks ────────────────────
+  /webhooks/bkash:
+    post:
+      tags: [Webhooks]
+      summary: bKash tokenized callback/IPN (verify paymentID server-side via bKash Query API)
+      responses:
+        "200":
+          description: Acknowledged
+
+  /webhooks/sslcommerz:
+    post:
+      tags: [Webhooks]
+      summary: SSLCommerz IPN callback (validate val_id server-side with STORE_ID/STORE_PASSWORD)
+      responses:
+        "200":
+          description: Acknowledged
+
+  /webhooks/courier/{partner}:
+    post:
+      tags: [Webhooks]
+      summary: Courier tracking & COD settlement webhook (pathao / steadfast / redx)
+      parameters:
+        - name: partner
+          in: path
+          required: true
+          schema: { type: string, enum: [pathao, steadfast, redx] }
+      responses:
+        "200":
+          description: Acknowledged
