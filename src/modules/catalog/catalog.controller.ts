@@ -102,6 +102,10 @@ export class CatalogController {
     return {
       categories: this.db.categories.filter((c) => c.isActive),
       outlets: this.db.outlets.filter((o) => o.isActive),
+      products: this.db.products
+        .filter((p) => p.isActive)
+        .map((p) => this.sanitizeProduct(p)),
+      variants: this.db.variants.map((v) => this.sanitizeVariant(v)),
       colors: [...new Set(this.db.variants.map((v) => v.color))],
       sizes: [...new Set(this.db.variants.map((v) => v.size))],
     };
@@ -226,6 +230,29 @@ export class CatalogController {
     const data = enriched.slice((pageNum - 1) * sizeNum, pageNum * sizeNum);
 
     return { data, total, page: pageNum, pageSize: sizeNum };
+  }
+
+  @Public()
+  @Get('products/:slug')
+  getProductBySlug(@Param('slug') slug: string) {
+    const product = this.db.products.find(
+      (p) => p.isActive && p.slug === slug,
+    );
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+    const variants = this.db.variants
+      .filter((v) => v.productId === product.id)
+      .map((v) => this.sanitizeVariant(v));
+    const variantIds = new Set(variants.map((v) => v.id));
+    const inventory = this.db.inventory.filter((inv) =>
+      variantIds.has(inv.variantId),
+    );
+    return {
+      product: this.sanitizeProduct(product),
+      variants,
+      inventory,
+    };
   }
 
   @RequirePermission('catalog:write')
