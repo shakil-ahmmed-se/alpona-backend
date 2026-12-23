@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { hashPassword } from '../common/utils/crypto.util';
+import { getPgPool } from './postgres.config';
 import {
   AuditLog,
   Category,
@@ -32,8 +33,151 @@ export interface OtpRecord {
 }
 
 @Injectable()
-export class DatabaseService {
+export class DatabaseService implements OnModuleInit {
+  private readonly logger = new Logger(DatabaseService.name);
   private readonly locks = new Map<string, Promise<unknown>>();
+
+  async onModuleInit() {
+    await this.loadFromPostgres();
+  }
+
+  private async loadFromPostgres() {
+    try {
+      const pool = getPgPool();
+      const [
+        outletsRes,
+        zonesRes,
+        categoriesRes,
+        productsRes,
+        variantsRes,
+        inventoryRes,
+        couponsRes,
+        usersRes,
+      ] = await Promise.all([
+        pool.query('SELECT * FROM outlets'),
+        pool.query('SELECT * FROM delivery_zones'),
+        pool.query('SELECT * FROM categories'),
+        pool.query('SELECT * FROM products'),
+        pool.query('SELECT * FROM product_variants'),
+        pool.query('SELECT * FROM inventory'),
+        pool.query('SELECT * FROM coupons'),
+        pool.query('SELECT * FROM users'),
+      ]);
+
+      if (outletsRes.rows.length > 0) {
+        this.outlets = outletsRes.rows.map((r) => ({
+          id: r.id,
+          code: r.code,
+          nameEn: r.name_en,
+          nameBn: r.name_bn,
+          city: r.city,
+          address: r.address,
+          phone: r.phone,
+          isActive: r.is_active,
+        }));
+      }
+      if (zonesRes.rows.length > 0) {
+        this.deliveryZones = zonesRes.rows.map((r) => ({
+          id: r.id,
+          nameEn: r.name_en,
+          nameBn: r.name_bn,
+          feePoisha: Number(r.fee_poisha),
+          freeThresholdPoisha: Number(r.free_threshold_poisha),
+          estimatedDays: r.estimated_days,
+          isActive: r.is_active,
+        }));
+      }
+      if (categoriesRes.rows.length > 0) {
+        this.categories = categoriesRes.rows.map((r) => ({
+          id: r.id,
+          slug: r.slug,
+          nameEn: r.name_en,
+          nameBn: r.name_bn,
+          parentId: r.parent_id ?? undefined,
+          isActive: r.is_active,
+        }));
+      }
+      if (productsRes.rows.length > 0) {
+        this.products = productsRes.rows.map((r) => ({
+          id: r.id,
+          slug: r.slug,
+          categoryId: r.category_id,
+          nameEn: r.name_en,
+          nameBn: r.name_bn,
+          descriptionEn: r.description_en,
+          descriptionBn: r.description_bn,
+          basePricePoisha: Number(r.base_price_poisha),
+          salePricePoisha:
+            r.sale_price_poisha !== null ? Number(r.sale_price_poisha) : undefined,
+          costPoisha: Number(r.cost_poisha),
+          images: Array.isArray(r.images) ? r.images : [],
+          isActive: r.is_active,
+          createdAt: new Date(r.created_at).toISOString(),
+        }));
+      }
+      if (variantsRes.rows.length > 0) {
+        this.variants = variantsRes.rows.map((r) => ({
+          id: r.id,
+          productId: r.product_id,
+          sku: r.sku,
+          color: r.color,
+          size: r.size,
+          pricePoisha: Number(r.price_poisha),
+          salePricePoisha:
+            r.sale_price_poisha !== null ? Number(r.sale_price_poisha) : undefined,
+          costPoisha: Number(r.cost_poisha),
+        }));
+      }
+      if (inventoryRes.rows.length > 0) {
+        this.inventory = inventoryRes.rows.map((r) => ({
+          id: r.id,
+          variantId: r.variant_id,
+          sku: r.sku,
+          outletId: r.outlet_id,
+          onHand: Number(r.on_hand),
+          reserved: Number(r.reserved),
+          updatedAt: new Date(r.updated_at).toISOString(),
+        }));
+      }
+      if (couponsRes.rows.length > 0) {
+        this.coupons = couponsRes.rows.map((r) => ({
+          id: r.id,
+          code: r.code,
+          discountType: r.discount_type,
+          value: Number(r.value),
+          minOrderPoisha: Number(r.min_order_poisha),
+          maxDiscountPoisha:
+            r.max_discount_poisha !== null
+              ? Number(r.max_discount_poisha)
+              : undefined,
+          isActive: r.is_active,
+          expiresAt: r.expires_at
+            ? new Date(r.expires_at).toISOString()
+            : undefined,
+        }));
+      }
+      if (usersRes.rows.length > 0) {
+        this.users = usersRes.rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          email: r.email ?? undefined,
+          phone: r.phone ?? undefined,
+          passwordHash: r.password_hash ?? undefined,
+          role: r.role,
+          outletIds: Array.isArray(r.outlet_ids) ? r.outlet_ids : [],
+          isActive: r.is_active,
+          createdAt: new Date(r.created_at).toISOString(),
+        }));
+      }
+      this.logger.log(
+        `Loaded ${this.products.length} products and ${this.categories.length} categories from PostgreSQL`,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `PostgreSQL load skipped (using in-memory seed): ${(err as Error).message}`,
+      );
+    }
+  }
 
   public outlets: Outlet[] = [];
   public deliveryZones: DeliveryZone[] = [];
