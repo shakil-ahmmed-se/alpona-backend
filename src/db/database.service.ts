@@ -21,6 +21,7 @@ import {
   StockReservation,
   StockTransfer,
   User,
+  Wishlist,
 } from './database.types';
 
 export interface OtpRecord {
@@ -70,6 +71,7 @@ export class DatabaseService {
     createdAt: string;
   }> = [];
   public auditLogs: AuditLog[] = [];
+  public wishlists: Wishlist[] = [];
   public idempotencyKeys = new Map<string, { statusCode: number; body: unknown }>();
   public otpRecords = new Map<string, OtpRecord>();
   public settings: Record<string, unknown> = {

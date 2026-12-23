@@ -11,8 +11,8 @@ export class AuthController {
   @Public()
   @RateLimit(10, 60_000)
   @Post('login')
-  login(@Body() body: { emailOrPhone: string; password: string }) {
-    return this.authService.login(body.emailOrPhone, body.password);
+  login(@Body() body: { emailOrPhone?: string; email?: string; password: string }) {
+    return this.authService.login(body.emailOrPhone ?? body.email ?? '', body.password);
   }
 
   @Public()

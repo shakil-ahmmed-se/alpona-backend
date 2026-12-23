@@ -271,6 +271,13 @@ export interface ReturnRequest {
   createdAt: string;
 }
 
+export interface Wishlist {
+  id: string;
+  userId: string;
+  productId: string;
+  createdAt: string;
+}
+
 export interface AuditLog {
   id: string;
   actorId: string;
