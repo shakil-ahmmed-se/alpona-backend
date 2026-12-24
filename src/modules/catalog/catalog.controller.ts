@@ -233,6 +233,58 @@ export class CatalogController {
   }
 
   @Public()
+  @Get('products/batch')
+  getProductsBatch(@Query('ids') ids?: string) {
+    const requested = (ids ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (requested.length === 0) return [];
+    const found = this.db.products.filter(
+      (p) => p.isActive && requested.includes(p.id),
+    );
+    return found.map((product) => {
+      const variants = this.db.variants
+        .filter((v) => v.productId === product.id)
+        .map((v) => ({
+          ...this.sanitizeVariant(v),
+          availableStock: this.db.inventory
+            .filter((i) => i.variantId === v.id)
+            .reduce((s, r) => s + Math.max(0, r.onHand - r.reserved), 0),
+        }));
+      return { ...this.sanitizeProduct(product), variants };
+    });
+  }
+
+  @Public()
+  @Get('products/:slug/related')
+  getRelatedProducts(
+    @Param('slug') slug: string,
+    @Query('limit') limitRaw?: string,
+  ) {
+    const product = this.db.products.find(
+      (p) => p.isActive && p.slug === slug,
+    );
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+    const parsedLimit = Number(limitRaw);
+    const limit =
+      Number.isFinite(parsedLimit) && parsedLimit > 0
+        ? Math.min(Math.floor(parsedLimit), 12)
+        : 3;
+    return this.db.products
+      .filter(
+        (p) =>
+          p.isActive &&
+          p.categoryId === product.categoryId &&
+          p.id !== product.id,
+      )
+      .slice(0, limit)
+      .map((p) => this.sanitizeProduct(p));
+  }
+
+  @Public()
   @Get('products/:slug')
   getProductBySlug(@Param('slug') slug: string) {
     const product = this.db.products.find(

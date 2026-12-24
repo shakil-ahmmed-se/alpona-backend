@@ -38,6 +38,11 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'coupons:write',
     'reviews:moderate',
     'reports:read',
+    'staff:manage',
+    'settings:manage',
+    'audit:read',
+    'outlets:write',
+    'zones:write',
   ],
   admin: [
     'catalog:write',
