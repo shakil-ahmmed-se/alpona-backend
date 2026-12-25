@@ -152,6 +152,80 @@ export class MarketingController {
     return rows.map(mapFlashSale);
   }
 
+  /** Staff view includes paused/expired flash sales. */
+  @RequirePermission('coupons:write')
+  @Get('flash-sales/admin')
+  async listAllFlashSales() {
+    const rows = await this.db.rows(
+      'SELECT * FROM flash_sales ORDER BY is_active DESC, starts_at DESC',
+    );
+    return rows.map(mapFlashSale);
+  }
+
+  @RequirePermission('coupons:write')
+  @Post('flash-sales')
+  async createFlashSale(@Body() body: any) {
+    const title = String(body?.title ?? '').trim();
+    if (!title) throw new BadRequestException('Title is required');
+    const discountPercent = Number(body?.discountPercent ?? 0);
+    if (!Number.isFinite(discountPercent) || discountPercent <= 0 || discountPercent > 90) {
+      throw new BadRequestException('Discount percent must be between 1 and 90');
+    }
+    const startsAt = body?.startsAt ? new Date(body.startsAt) : new Date();
+    const endsAt = body?.endsAt ? new Date(body.endsAt) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) {
+      throw new BadRequestException('Invalid date');
+    }
+    if (endsAt <= startsAt) {
+      throw new BadRequestException('End must be after start');
+    }
+    const row = await this.db.one(
+      `INSERT INTO flash_sales (id, title, discount_percent, starts_at, ends_at, is_active)
+       VALUES ($1, $2, $3, $4, $5, TRUE)
+       RETURNING *`,
+      [`fs-${randomUUID().slice(0, 8)}`, title, Math.round(discountPercent), startsAt.toISOString(), endsAt.toISOString()],
+    );
+    return mapFlashSale(row!);
+  }
+
+  @RequirePermission('coupons:write')
+  @Patch('flash-sales/:id')
+  async updateFlashSale(@Param('id') id: string, @Body() body: any) {
+    const sets: string[] = [];
+    const params: any[] = [];
+    let i = 1;
+    if (typeof body?.isActive === 'boolean') {
+      sets.push(`is_active = $${i++}`);
+      params.push(body.isActive);
+    }
+    if (typeof body?.title === 'string') {
+      sets.push(`title = $${i++}`);
+      params.push(body.title.trim());
+    }
+    if (body?.endsAt) {
+      const d = new Date(body.endsAt);
+      if (Number.isNaN(d.getTime())) throw new BadRequestException('Invalid end date');
+      sets.push(`ends_at = $${i++}`);
+      params.push(d.toISOString());
+    }
+    if (sets.length === 0) throw new BadRequestException('Nothing to update');
+    params.push(id);
+    const row = await this.db.one(
+      `UPDATE flash_sales SET ${sets.join(', ')} WHERE id = $${i} RETURNING *`,
+      params,
+    );
+    if (!row) throw new NotFoundException('Flash sale not found');
+    return mapFlashSale(row);
+  }
+
+  @RequirePermission('coupons:write')
+  @Delete('flash-sales/:id')
+  async deleteFlashSale(@Param('id') id: string) {
+    const row = await this.db.one('DELETE FROM flash_sales WHERE id = $1 RETURNING id', [id]);
+    if (!row) throw new NotFoundException('Flash sale not found');
+    return { deleted: true };
+  }
+
   @Public()
   @Get('reviews')
   async listReviews(@Query('productId') productId?: string) {
