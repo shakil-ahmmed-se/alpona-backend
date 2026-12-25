@@ -51,6 +51,52 @@
 | `settings:users:manage` | Create staff users & assign roles/outlets | — | — | — | Yes |
 | `settings:payments:manage` | Configure bKash/SSLCommerz/VAT/delivery zones | — | — | — | Yes |
 | `audit:read` | Inspect immutable audit log | — | — | — | Yes |
+| `coupons:write` | Create/pause/delete coupons (marketing extension) | — | — | Yes | Yes |
+| `reviews:moderate` | Reply to and delete product reviews (marketing extension) | — | — | Yes | Yes |
+
+> **Single source of truth**: the backend (`e-commerce-backend/src/modules/auth/auth.types.ts`)
+> and the frontend (`e-commerce-update/src/features/auth-rbac/permissions.ts`) declare the
+> same 33 matrix keys plus the two marketing extensions above. Role grants and numeric
+> limits (`ROLE_LIMITS`) match on both sides; keep all three files (backend, frontend, doc)
+> in sync when adding a key.
+
+---
+
+## 2.1 Backend Endpoint → Permission Mapping
+
+The old coarse backend keys (`catalog:write`, `orders:read`, `orders:write`,
+`orders:refund`, `orders:reconcile_cod`, `inventory:read`, `inventory:adjust`,
+`inventory:transfer`, `customers:read`, `customers:block`, `coupons:write`,
+`reviews:moderate`, `reports:read`, `staff:manage`, `settings:manage`, `audit:read`,
+`outlets:write`, `zones:write`) were replaced as follows:
+
+| Backend endpoint | Permission |
+|---|---|
+| `GET/PATCH /settings` | `settings:payments:manage` |
+| `GET /settings/public` | Public |
+| `POST /outlets`, `PATCH /outlets/:id` | `settings:outlets:manage` |
+| `POST/PATCH /delivery-zones` | `settings:payments:manage` |
+| `POST /products`, `POST /products/with-variants` | `catalog:create` |
+| `PATCH /products/:id` | `catalog:update` |
+| `POST /orders/staff` | `order:create:social` |
+| `GET /orders`, `GET /orders/:id`, `GET /orders/:id/bundle` | Authenticated + owner/outlet scoping (`order:read:own` / `order:read:outlet`) |
+| `PATCH /orders/:id/status` | `order:update:status` (cancel transitions additionally assert `order:cancel:pre_ship` / `order:cancel:post_ship`) |
+| `POST /orders/:id/collect-cod`, `POST /orders/:id/reconcile-cod` | `payment:collect_cod` |
+| `POST /orders/:id/courier` | `courier:book` |
+| `POST /orders/:id/refund` | `order:refund` (+ `ROLE_LIMITS[role].maxRefundPoisha`) |
+| `GET /shipments` | `order:read:outlet` |
+| `GET /inventory`, `GET /inventory/movements`, `GET /inventory/transfers` | `inventory:read:outlet` (scoped to `outletIds`; `inventory:read:all` allows `outletId=ALL`) |
+| `POST /inventory/adjust` | `inventory:adjust` |
+| `POST /inventory/transfers` | `inventory:transfer:request` |
+| `PATCH /inventory/transfers/:id/transition` | `inventory:transfer:approve` |
+| `GET /customers*` | `customer:read` |
+| `PATCH /customers/:id` (staff) | `customer:update`; customers may edit only their own record |
+| `PATCH /customers/:id/block` | `customer:block` |
+| `GET/PATCH/POST/DELETE /coupons*` | `coupons:write` |
+| `POST /reviews/:id/reply`, `DELETE /reviews/:id` | `reviews:moderate` |
+| `GET/POST/PATCH /staff*` | `settings:users:manage` |
+| `GET /reports/summary` | `report:view:sales_own` (all staff; query scoped to `outletIds`, specific outlet asserts outlet access) |
+| `GET /audit-logs` | `audit:read` |
 
 ---
 

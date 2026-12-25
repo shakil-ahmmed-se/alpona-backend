@@ -1,7 +1,7 @@
 import { Body, Controller, Post } from '@nestjs/common';
 import { Public } from '../auth/auth.guard';
 import { CartService } from './cart.service';
-import type { ValidateCartInput } from './cart.service';
+import { ValidateCartDto } from './dto/validate-cart.dto';
 
 @Controller('cart')
 export class CartController {
@@ -9,7 +9,7 @@ export class CartController {
 
   @Public()
   @Post('validate')
-  validate(@Body() body: ValidateCartInput) {
+  validate(@Body() body: ValidateCartDto) {
     return this.cartService.validateCart(body);
   }
 }

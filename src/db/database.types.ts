@@ -30,11 +30,15 @@ export type TransferStatus =
 export interface Outlet {
   id: string;
   code: string;
+  invoicePrefix?: string;
   nameEn: string;
   nameBn: string;
   city: string;
+  division?: string;
+  district?: string;
   address: string;
   phone: string;
+  hours?: string;
   isActive: boolean;
 }
 
@@ -67,6 +71,9 @@ export interface Product {
   basePricePoisha: number;
   salePricePoisha?: number;
   costPoisha: number; // NEVER expose in public/customer responses
+  brand?: string;
+  fabric?: string;
+  tags?: string[];
   images: string[];
   isActive: boolean;
   createdAt: string;
@@ -77,6 +84,7 @@ export interface ProductVariant {
   productId: string;
   sku: string;
   color: string;
+  colorHex?: string;
   size: string;
   pricePoisha: number;
   salePricePoisha?: number;
@@ -99,22 +107,42 @@ export interface StockMovement {
   variantId: string;
   sku: string;
   outletId: string;
+  beforeOnHand?: number;
   delta: number;
-  reason: 'ORDER_DEDUCT' | 'ORDER_RESTOCK' | 'ADJUSTMENT' | 'TRANSFER_OUT' | 'TRANSFER_IN';
+  afterOnHand?: number;
+  reason:
+    | 'ORDER_DEDUCT'
+    | 'ORDER_RESTOCK'
+    | 'ADJUSTMENT'
+    | 'TRANSFER_OUT'
+    | 'TRANSFER_IN'
+    | 'STOCK_IN';
+  referenceType?: 'order' | 'transfer' | 'adjustment' | 'purchase';
   referenceId: string;
   actorId: string;
   createdAt: string;
 }
 
-export interface StockTransfer {
-  id: string;
-  fromOutletId: string;
-  toOutletId: string;
+export interface StockTransferItemRecord {
+  variantId: string;
   sku: string;
   quantity: number;
+}
+
+export interface StockTransfer {
+  id: string;
+  transferNumber?: string;
+  fromOutletId: string;
+  toOutletId: string;
+  /** Present on records created via the multi-item API. */
+  items?: StockTransferItemRecord[];
+  /** Legacy single-item fields (kept in sync with the first item). */
+  sku?: string;
+  quantity?: number;
   status: TransferStatus;
   requestedBy: string;
   approvedBy?: string;
+  receivedBy?: string;
   notes?: string;
   createdAt: string;
   updatedAt: string;
@@ -126,6 +154,7 @@ export interface User {
   email?: string;
   phone?: string;
   passwordHash?: string;
+  googleSub?: string;
   role: UserRole;
   outletIds: string[];
   isActive: boolean;
@@ -138,6 +167,8 @@ export interface Customer {
   name: string;
   phone: string;
   email?: string;
+  tags?: string[];
+  notes?: string;
   codRiskScore: number;
   isBlocked: boolean;
   blockReason?: string;
@@ -180,7 +211,7 @@ export interface Order {
   channel: 'WEB' | 'POS' | 'SOCIAL';
   status: OrderStatus;
   paymentMethod: PaymentMethod;
-  paymentStatus: 'UNPAID' | 'PAID' | 'REFUNDED' | 'PARTIAL';
+  paymentStatus: 'UNPAID' | 'PAID' | 'REFUNDED' | 'PARTIAL' | 'CANCELLED' | 'EXPIRED';
   subtotalPoisha: number;
   discountPoisha: number;
   vatPoisha: number;
@@ -196,6 +227,11 @@ export interface Order {
     upazila: string;
     streetAddress: string;
   };
+  deliveryMethod?: 'HOME_DELIVERY' | 'OUTLET_PICKUP';
+  deliveryNotes?: string;
+  utmSource?: string;
+  createdByStaffId?: string;
+  reservationExpiresAt?: number;
   codCollectedPoisha?: number;
   codReconciled?: boolean;
   courierPartner?: string;
@@ -213,6 +249,7 @@ export interface PaymentAttempt {
   status: PaymentAttemptStatus;
   gatewayPaymentId?: string;
   trxId?: string;
+  failureReason?: string;
   rawResponse?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
@@ -282,9 +319,21 @@ export interface AuditLog {
   id: string;
   actorId: string;
   actorRole: UserRole;
+  outletId?: string;
   action: string;
   resource: string;
   resourceId: string;
   details?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface Refund {
+  id: string;
+  creditNoteNumber: string;
+  orderId: string;
+  amountPoisha: number;
+  reason: string;
+  restockOutletId: string | null;
+  issuedBy: string;
   createdAt: string;
 }

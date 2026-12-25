@@ -1,18 +1,30 @@
 -- Alpona E-Commerce PostgreSQL Schema
+-- Safe to run repeatedly: CREATE TABLE IF NOT EXISTS plus idempotent ALTERs
+-- upgrade databases created by earlier versions of this schema.
 
 CREATE TABLE IF NOT EXISTS outlets (
   id TEXT PRIMARY KEY,
   code TEXT UNIQUE NOT NULL,
+  invoice_prefix TEXT,
   name_en TEXT NOT NULL,
   name_bn TEXT NOT NULL,
   city TEXT NOT NULL,
+  division TEXT,
+  district TEXT,
   address TEXT NOT NULL,
   phone TEXT NOT NULL,
+  hours TEXT,
   is_active BOOLEAN NOT NULL DEFAULT TRUE
 );
 
+ALTER TABLE outlets ADD COLUMN IF NOT EXISTS invoice_prefix TEXT;
+ALTER TABLE outlets ADD COLUMN IF NOT EXISTS division TEXT;
+ALTER TABLE outlets ADD COLUMN IF NOT EXISTS district TEXT;
+ALTER TABLE outlets ADD COLUMN IF NOT EXISTS hours TEXT;
+
 CREATE TABLE IF NOT EXISTS delivery_zones (
   id TEXT PRIMARY KEY,
+  code TEXT,
   name_en TEXT NOT NULL,
   name_bn TEXT NOT NULL,
   fee_poisha INTEGER NOT NULL,
@@ -20,6 +32,8 @@ CREATE TABLE IF NOT EXISTS delivery_zones (
   estimated_days TEXT NOT NULL DEFAULT '2-4 days',
   is_active BOOLEAN NOT NULL DEFAULT TRUE
 );
+
+ALTER TABLE delivery_zones ADD COLUMN IF NOT EXISTS code TEXT;
 
 CREATE TABLE IF NOT EXISTS categories (
   id TEXT PRIMARY KEY,
@@ -41,21 +55,33 @@ CREATE TABLE IF NOT EXISTS products (
   base_price_poisha INTEGER NOT NULL,
   sale_price_poisha INTEGER,
   cost_poisha INTEGER NOT NULL DEFAULT 0,
+  brand TEXT,
+  fabric TEXT,
+  tags JSONB NOT NULL DEFAULT '[]'::jsonb,
   images JSONB NOT NULL DEFAULT '[]'::jsonb,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE products ADD COLUMN IF NOT EXISTS brand TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS fabric TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS tags JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS product_variants (
   id TEXT PRIMARY KEY,
   product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   sku TEXT UNIQUE NOT NULL,
   color TEXT NOT NULL,
+  color_hex TEXT,
   size TEXT NOT NULL,
   price_poisha INTEGER NOT NULL,
   sale_price_poisha INTEGER,
-  cost_poisha INTEGER NOT NULL DEFAULT 0
+  cost_poisha INTEGER NOT NULL DEFAULT 0,
+  image_url TEXT
 );
+
+ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS color_hex TEXT;
+ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS image_url TEXT;
 
 CREATE TABLE IF NOT EXISTS inventory (
   id TEXT PRIMARY KEY,
@@ -68,28 +94,94 @@ CREATE TABLE IF NOT EXISTS inventory (
   UNIQUE (variant_id, outlet_id)
 );
 
+CREATE TABLE IF NOT EXISTS stock_movements (
+  id TEXT PRIMARY KEY,
+  variant_id TEXT NOT NULL REFERENCES product_variants(id),
+  sku TEXT NOT NULL,
+  outlet_id TEXT NOT NULL REFERENCES outlets(id),
+  before_on_hand INTEGER,
+  delta INTEGER NOT NULL,
+  after_on_hand INTEGER,
+  reason TEXT NOT NULL,
+  reference_type TEXT,
+  reference_id TEXT,
+  actor_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS before_on_hand INTEGER;
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS after_on_hand INTEGER;
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS reference_type TEXT;
+
+CREATE TABLE IF NOT EXISTS stock_transfers (
+  id TEXT PRIMARY KEY,
+  transfer_number TEXT,
+  from_outlet_id TEXT NOT NULL REFERENCES outlets(id),
+  to_outlet_id TEXT NOT NULL REFERENCES outlets(id),
+  items JSONB,
+  sku TEXT,
+  quantity INTEGER,
+  status TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  approved_by TEXT,
+  received_by TEXT,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS transfer_number TEXT;
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS items JSONB;
+ALTER TABLE stock_transfers ALTER COLUMN sku DROP NOT NULL;
+ALTER TABLE stock_transfers ALTER COLUMN quantity DROP NOT NULL;
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS approved_by TEXT;
+ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS received_by TEXT;
+
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   email TEXT UNIQUE,
   phone TEXT UNIQUE,
   password_hash TEXT,
+  google_sub TEXT,
   role TEXT NOT NULL CHECK (role IN ('customer', 'sales', 'manager', 'admin')),
   outlet_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub
+  ON users(google_sub) WHERE google_sub IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS customers (
   id TEXT PRIMARY KEY,
   user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   name TEXT NOT NULL,
-  phone TEXT UNIQUE NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
   email TEXT,
+  tags JSONB NOT NULL DEFAULT '[]'::jsonb,
+  notes TEXT,
+  cod_risk_score INTEGER NOT NULL DEFAULT 0,
   is_blocked BOOLEAN NOT NULL DEFAULT FALSE,
   block_reason TEXT,
+  total_orders INTEGER NOT NULL DEFAULT 0,
+  total_spent_poisha BIGINT NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Older schemas made customers.phone UNIQUE NOT NULL, which blocks multiple
+-- OAuth-only customers without a phone number.
+ALTER TABLE customers DROP CONSTRAINT IF EXISTS customers_phone_key;
+ALTER TABLE customers ALTER COLUMN phone DROP NOT NULL;
+ALTER TABLE customers ALTER COLUMN phone SET DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS tags JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS notes TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS cod_risk_score INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS total_orders INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS total_spent_poisha BIGINT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);
+CREATE INDEX IF NOT EXISTS idx_customers_user ON customers(user_id);
 
 CREATE TABLE IF NOT EXISTS addresses (
   id TEXT PRIMARY KEY,
@@ -99,7 +191,7 @@ CREATE TABLE IF NOT EXISTS addresses (
   district TEXT NOT NULL,
   upazila TEXT NOT NULL,
   street_address TEXT NOT NULL,
-  phone TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
   is_default BOOLEAN NOT NULL DEFAULT FALSE
 );
 
@@ -115,13 +207,17 @@ CREATE TABLE IF NOT EXISTS loyalty_ledger (
 CREATE TABLE IF NOT EXISTS coupons (
   id TEXT PRIMARY KEY,
   code TEXT UNIQUE NOT NULL,
-  discount_type TEXT NOT NULL CHECK (discount_type IN ('PERCENT', 'FIXED')),
+  discount_type TEXT NOT NULL,
   value INTEGER NOT NULL,
   min_order_poisha INTEGER NOT NULL DEFAULT 0,
   max_discount_poisha INTEGER,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   expires_at TIMESTAMPTZ
 );
+
+ALTER TABLE coupons DROP CONSTRAINT IF EXISTS coupons_discount_type_check;
+ALTER TABLE coupons ADD CONSTRAINT coupons_discount_type_check
+  CHECK (discount_type IN ('PERCENT', 'FIXED', 'FIXED_POISHA'));
 
 CREATE TABLE IF NOT EXISTS flash_sales (
   id TEXT PRIMARY KEY,
@@ -150,22 +246,54 @@ CREATE TABLE IF NOT EXISTS orders (
   vat_poisha INTEGER NOT NULL DEFAULT 0,
   delivery_fee_poisha INTEGER NOT NULL DEFAULT 0,
   grand_total_poisha INTEGER NOT NULL,
+  coupon_code TEXT,
+  delivery_zone_id TEXT,
+  shipping_address JSONB NOT NULL DEFAULT '{}'::jsonb,
+  delivery_method TEXT,
+  delivery_notes TEXT,
+  utm_source TEXT,
+  created_by_staff_id TEXT,
+  reservation_expires_at BIGINT,
+  cod_collected_poisha INTEGER,
+  cod_reconciled BOOLEAN NOT NULL DEFAULT FALSE,
   courier_partner TEXT,
-  tracking_id TEXT,
+  courier_tracking_id TEXT,
+  created_by TEXT NOT NULL DEFAULT 'system',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone_id TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_address JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_notes TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS utm_source TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by_staff_id TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS reservation_expires_at BIGINT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cod_collected_poisha INTEGER;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cod_reconciled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS courier_partner TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS courier_tracking_id TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by TEXT NOT NULL DEFAULT 'system';
+
 CREATE TABLE IF NOT EXISTS order_items (
   id TEXT PRIMARY KEY,
   order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL DEFAULT '',
   variant_id TEXT NOT NULL REFERENCES product_variants(id),
   sku TEXT NOT NULL,
   product_name_en TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '',
+  size TEXT NOT NULL DEFAULT '',
   quantity INTEGER NOT NULL,
   unit_price_poisha INTEGER NOT NULL,
   line_total_poisha INTEGER NOT NULL
 );
+
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS product_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS color TEXT NOT NULL DEFAULT '';
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS size TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS payment_attempts (
   id TEXT PRIMARY KEY,
@@ -175,33 +303,36 @@ CREATE TABLE IF NOT EXISTS payment_attempts (
   amount_poisha INTEGER NOT NULL,
   gateway_payment_id TEXT,
   trx_id TEXT UNIQUE,
+  failure_reason TEXT,
+  raw_response JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS stock_movements (
+ALTER TABLE payment_attempts ADD COLUMN IF NOT EXISTS failure_reason TEXT;
+ALTER TABLE payment_attempts ADD COLUMN IF NOT EXISTS raw_response JSONB;
+
+CREATE TABLE IF NOT EXISTS stock_reservations (
   id TEXT PRIMARY KEY,
-  variant_id TEXT NOT NULL REFERENCES product_variants(id),
-  sku TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   outlet_id TEXT NOT NULL REFERENCES outlets(id),
-  delta INTEGER NOT NULL,
-  reason TEXT NOT NULL,
-  reference_id TEXT,
-  actor_id TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  items JSONB NOT NULL DEFAULT '[]'::jsonb,
+  expires_at BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ACTIVE'
 );
 
-CREATE TABLE IF NOT EXISTS stock_transfers (
+CREATE INDEX IF NOT EXISTS idx_reservations_order ON stock_reservations(order_id);
+CREATE INDEX IF NOT EXISTS idx_reservations_status ON stock_reservations(status);
+
+CREATE TABLE IF NOT EXISTS refunds (
   id TEXT PRIMARY KEY,
-  from_outlet_id TEXT NOT NULL REFERENCES outlets(id),
-  to_outlet_id TEXT NOT NULL REFERENCES outlets(id),
-  sku TEXT NOT NULL,
-  quantity INTEGER NOT NULL,
-  status TEXT NOT NULL,
-  requested_by TEXT NOT NULL,
-  notes TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  credit_note_number TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  amount_poisha INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  restock_outlet_id TEXT,
+  issued_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS reviews (
@@ -226,15 +357,40 @@ CREATE TABLE IF NOT EXISTS return_requests (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS wishlists (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, product_id)
+);
+
 CREATE TABLE IF NOT EXISTS audit_logs (
   id TEXT PRIMARY KEY,
   actor_id TEXT NOT NULL,
+  actor_role TEXT,
+  outlet_id TEXT,
   action TEXT NOT NULL,
-  entity_type TEXT NOT NULL,
-  entity_id TEXT NOT NULL,
-  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  resource TEXT,
+  resource_id TEXT,
+  entity_type TEXT,
+  entity_id TEXT,
+  details JSONB,
+  metadata JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Older audit_logs required entity_type/entity_id NOT NULL; keep both column
+-- sets in sync so upgraded and fresh databases behave identically.
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_role TEXT;
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS outlet_id TEXT;
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS resource TEXT;
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS resource_id TEXT;
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS details JSONB;
+ALTER TABLE audit_logs ALTER COLUMN entity_type DROP NOT NULL;
+ALTER TABLE audit_logs ALTER COLUMN entity_id DROP NOT NULL;
+ALTER TABLE audit_logs ALTER COLUMN details DROP NOT NULL;
+ALTER TABLE audit_logs ALTER COLUMN metadata DROP NOT NULL;
 
 CREATE TABLE IF NOT EXISTS platform_settings (
   key TEXT PRIMARY KEY,
@@ -242,7 +398,59 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS contact_messages (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  phone TEXT,
+  message TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS newsletter_subscribers (
+  id TEXT PRIMARY KEY,
+  email TEXT UNIQUE NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS otp_records (
+  phone TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0
+);
+
+-- Server-side OAuth state (single-use) for the Google authorization-code flow.
+CREATE TABLE IF NOT EXISTS oauth_states (
+  state TEXT PRIMARY KEY,
+  code_verifier TEXT NOT NULL,
+  nonce TEXT,
+  redirect_uri TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Short-lived one-time codes exchanged by the SPA for the app JWT.
+CREATE TABLE IF NOT EXISTS oauth_login_codes (
+  code_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  key TEXT PRIMARY KEY,
+  status_code INTEGER NOT NULL,
+  body JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
 CREATE INDEX IF NOT EXISTS idx_inventory_outlet ON inventory(outlet_id);
 CREATE INDEX IF NOT EXISTS idx_orders_phone ON orders(customer_phone);
 CREATE INDEX IF NOT EXISTS idx_orders_outlet ON orders(outlet_id);
+CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);
+CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+CREATE INDEX IF NOT EXISTS idx_payment_attempts_order ON payment_attempts(order_id);
+CREATE INDEX IF NOT EXISTS idx_refunds_order ON refunds(order_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);

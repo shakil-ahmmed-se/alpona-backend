@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -10,8 +11,32 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DatabaseService } from '../../db/database.service';
-import { Product, ProductVariant } from '../../db/database.types';
+import {
+  mapCategory,
+  mapInventory,
+  mapOutlet,
+  mapProduct,
+  mapVariant,
+  mapZone,
+} from '../../db/mappers';
+import {
+  Category,
+  DeliveryZone,
+  InventoryRecord,
+  Outlet,
+  Product,
+  ProductVariant,
+} from '../../db/database.types';
 import { Public, RequirePermission } from '../auth/auth.guard';
+
+type CatalogSnapshot = {
+  outlets: Outlet[];
+  deliveryZones: DeliveryZone[];
+  categories: Category[];
+  products: Product[];
+  variants: ProductVariant[];
+  inventory: InventoryRecord[];
+};
 
 @Controller()
 export class CatalogController {
@@ -27,93 +52,209 @@ export class CatalogController {
     return safe;
   }
 
+  private async loadSnapshot(): Promise<CatalogSnapshot> {
+    const [outlets, zones, categories, products, variants, inventory] =
+      await Promise.all([
+        this.db.rows('SELECT * FROM outlets ORDER BY name_en'),
+        this.db.rows('SELECT * FROM delivery_zones ORDER BY fee_poisha'),
+        this.db.rows('SELECT * FROM categories ORDER BY name_en'),
+        this.db.rows('SELECT * FROM products ORDER BY created_at, id'),
+        this.db.rows('SELECT * FROM product_variants ORDER BY sku'),
+        this.db.rows('SELECT * FROM inventory ORDER BY id'),
+      ]);
+    return {
+      outlets: outlets.map(mapOutlet),
+      deliveryZones: zones.map(mapZone),
+      categories: categories.map(mapCategory),
+      products: products.map(mapProduct),
+      variants: variants.map(mapVariant),
+      inventory: inventory.map(mapInventory),
+    };
+  }
+
   @Public()
   @Get('outlets')
-  listOutlets() {
-    return this.db.outlets.filter((o) => o.isActive);
+  async listOutlets() {
+    const rows = await this.db.rows(
+      'SELECT * FROM outlets WHERE is_active = TRUE ORDER BY name_en',
+    );
+    return rows.map(mapOutlet);
   }
 
-  @RequirePermission('outlets:write')
+  @RequirePermission('settings:outlets:manage')
   @Post('outlets')
-  createOutlet(@Body() body: any) {
-    const outlet = {
-      id: `out-${randomUUID().slice(0, 8)}`,
-      code: body.code,
-      nameEn: body.nameEn,
-      nameBn: body.nameBn || body.nameEn,
-      city: body.city,
-      address: body.address,
-      phone: body.phone,
-      isActive: true,
-    };
-    this.db.outlets.push(outlet);
-    return outlet;
+  async createOutlet(@Body() body: any) {
+    if (!body?.code || !body?.nameEn || !body?.address) {
+      throw new BadRequestException('code, nameEn and address are required');
+    }
+    const id = `out-${randomUUID().slice(0, 8)}`;
+    const code = String(body.code).trim().toUpperCase();
+    const city = body.city || body.district || body.division || '';
+    const row = await this.db.one(
+      `INSERT INTO outlets
+         (id, code, invoice_prefix, name_en, name_bn, city, division, district, address, phone, hours, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE)
+       RETURNING *`,
+      [
+        id,
+        code,
+        body.invoicePrefix || code,
+        body.nameEn,
+        body.nameBn || body.nameEn,
+        city,
+        body.division || city,
+        body.district || city,
+        body.address,
+        body.phone || '',
+        body.hours || '10:00 AM – 9:00 PM',
+      ],
+    );
+    return mapOutlet(row!);
   }
 
-  @RequirePermission('outlets:write')
+  @RequirePermission('settings:outlets:manage')
   @Patch('outlets/:id')
-  updateOutlet(@Param('id') id: string, @Body() body: any) {
-    const outlet = this.db.outlets.find((o) => o.id === id);
-    if (!outlet) throw new NotFoundException('Outlet not found');
-    Object.assign(outlet, body);
-    return outlet;
+  async updateOutlet(@Param('id') id: string, @Body() body: any) {
+    const existing = await this.db.one('SELECT * FROM outlets WHERE id = $1', [id]);
+    if (!existing) throw new NotFoundException('Outlet not found');
+
+    const columnMap: Record<string, string> = {
+      code: 'code',
+      invoicePrefix: 'invoice_prefix',
+      nameEn: 'name_en',
+      nameBn: 'name_bn',
+      city: 'city',
+      division: 'division',
+      district: 'district',
+      address: 'address',
+      phone: 'phone',
+      hours: 'hours',
+      isActive: 'is_active',
+    };
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    for (const [key, column] of Object.entries(columnMap)) {
+      if (body?.[key] !== undefined) {
+        values.push(body[key]);
+        sets.push(`${column} = $${values.length}`);
+      }
+    }
+    if (sets.length === 0) return mapOutlet(existing);
+    values.push(id);
+    const row = await this.db.one(
+      `UPDATE outlets SET ${sets.join(', ')} WHERE id = $${values.length} RETURNING *`,
+      values,
+    );
+    return mapOutlet(row!);
   }
 
   @Public()
   @Get('delivery-zones')
-  listDeliveryZones() {
-    return this.db.deliveryZones.filter((z) => z.isActive);
+  async listDeliveryZones() {
+    const rows = await this.db.rows(
+      'SELECT * FROM delivery_zones WHERE is_active = TRUE ORDER BY fee_poisha',
+    );
+    return rows.map(mapZone);
   }
 
-  @RequirePermission('zones:write')
+  @RequirePermission('settings:payments:manage')
   @Post('delivery-zones')
-  createZone(@Body() body: any) {
-    const zone = {
-      id: `zone-${randomUUID().slice(0, 8)}`,
-      nameEn: body.nameEn,
-      nameBn: body.nameBn || body.nameEn,
-      feePoisha: Number(body.feePoisha),
-      freeThresholdPoisha: Number(body.freeThresholdPoisha ?? 0),
-      estimatedDays: body.estimatedDays || '2-4 days',
-      isActive: true,
-    };
-    this.db.deliveryZones.push(zone);
-    return zone;
+  async createZone(@Body() body: any) {
+    if (!body?.nameEn) {
+      throw new BadRequestException('nameEn is required');
+    }
+    const id = `zone-${randomUUID().slice(0, 8)}`;
+    const row = await this.db.one(
+      `INSERT INTO delivery_zones
+         (id, code, name_en, name_bn, fee_poisha, free_threshold_poisha, estimated_days, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+       RETURNING *`,
+      [
+        id,
+        body.code || id.replace(/^zone-/, '').toUpperCase(),
+        body.nameEn,
+        body.nameBn || body.nameEn,
+        Math.max(0, Number(body.feePoisha) || 0),
+        Math.max(0, Number(body.freeThresholdPoisha ?? body.freeAbovePoisha ?? 0) || 0),
+        body.estimatedDays || '2-4 days',
+      ],
+    );
+    return mapZone(row!);
   }
 
-  @RequirePermission('zones:write')
+  @RequirePermission('settings:payments:manage')
   @Patch('delivery-zones/:id')
-  updateZone(@Param('id') id: string, @Body() body: any) {
-    const zone = this.db.deliveryZones.find((z) => z.id === id);
-    if (!zone) throw new NotFoundException('Delivery zone not found');
-    Object.assign(zone, body);
-    return zone;
+  async updateZone(@Param('id') id: string, @Body() body: any) {
+    const existing = await this.db.one('SELECT * FROM delivery_zones WHERE id = $1', [id]);
+    if (!existing) throw new NotFoundException('Delivery zone not found');
+
+    const patch: Record<string, unknown> = { ...(body ?? {}) };
+    if (patch.freeAbovePoisha !== undefined) {
+      const v = Number(patch.freeAbovePoisha);
+      patch.freeThresholdPoisha = Number.isFinite(v) && v > 0 ? v : 0;
+      delete patch.freeAbovePoisha;
+    }
+    if (patch.freeThresholdPoisha !== undefined) {
+      patch.freeThresholdPoisha = Math.max(0, Number(patch.freeThresholdPoisha) || 0);
+    }
+    if (patch.feePoisha !== undefined) {
+      patch.feePoisha = Math.max(0, Number(patch.feePoisha) || 0);
+    }
+
+    const columnMap: Record<string, string> = {
+      code: 'code',
+      nameEn: 'name_en',
+      nameBn: 'name_bn',
+      feePoisha: 'fee_poisha',
+      freeThresholdPoisha: 'free_threshold_poisha',
+      estimatedDays: 'estimated_days',
+      isActive: 'is_active',
+    };
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    for (const [key, column] of Object.entries(columnMap)) {
+      if (patch[key] !== undefined) {
+        values.push(patch[key]);
+        sets.push(`${column} = $${values.length}`);
+      }
+    }
+    if (sets.length === 0) return mapZone(existing);
+    values.push(id);
+    const row = await this.db.one(
+      `UPDATE delivery_zones SET ${sets.join(', ')} WHERE id = $${values.length} RETURNING *`,
+      values,
+    );
+    return mapZone(row!);
   }
 
   @Public()
   @Get('categories')
-  listCategories() {
-    return this.db.categories.filter((c) => c.isActive);
+  async listCategories() {
+    const rows = await this.db.rows(
+      'SELECT * FROM categories WHERE is_active = TRUE ORDER BY name_en',
+    );
+    return rows.map(mapCategory);
   }
 
   @Public()
   @Get('catalog/index')
-  catalogIndex() {
+  async catalogIndex() {
+    const snap = await this.loadSnapshot();
     return {
-      categories: this.db.categories.filter((c) => c.isActive),
-      outlets: this.db.outlets.filter((o) => o.isActive),
-      products: this.db.products
+      categories: snap.categories.filter((c) => c.isActive),
+      outlets: snap.outlets.filter((o) => o.isActive),
+      products: snap.products
         .filter((p) => p.isActive)
         .map((p) => this.sanitizeProduct(p)),
-      variants: this.db.variants.map((v) => this.sanitizeVariant(v)),
-      colors: [...new Set(this.db.variants.map((v) => v.color))],
-      sizes: [...new Set(this.db.variants.map((v) => v.size))],
+      variants: snap.variants.map((v) => this.sanitizeVariant(v)),
+      colors: [...new Set(snap.variants.map((v) => v.color))],
+      sizes: [...new Set(snap.variants.map((v) => v.size))],
     };
   }
 
   @Public()
   @Get('products')
-  listProducts(
+  async listProducts(
     @Query('category') category?: string,
     @Query('color') color?: string,
     @Query('size') size?: string,
@@ -127,10 +268,11 @@ export class CatalogController {
     @Query('page') page = '1',
     @Query('pageSize') pageSize = '20',
   ) {
-    let items = this.db.products.filter((p) => p.isActive);
+    const snap = await this.loadSnapshot();
+    let items = snap.products.filter((p) => p.isActive);
 
     if (category) {
-      const cat = this.db.categories.find(
+      const cat = snap.categories.find(
         (c) => c.id === category || c.slug === category,
       );
       items = items.filter((p) => p.categoryId === (cat?.id ?? category));
@@ -170,7 +312,7 @@ export class CatalogController {
 
     const enriched = items
       .map((p) => {
-        let vars = this.db.variants.filter((v) => v.productId === p.id);
+        let vars = snap.variants.filter((v) => v.productId === p.id);
         if (color) {
           vars = vars.filter(
             (v) => v.color.toLowerCase() === color.toLowerCase(),
@@ -182,7 +324,7 @@ export class CatalogController {
           );
         }
         const variantsWithStock = vars.map((v) => {
-          const invRows = this.db.inventory.filter(
+          const invRows = snap.inventory.filter(
             (inv) =>
               inv.variantId === v.id &&
               (!outletId || outletId === 'ALL' || inv.outletId === outletId),
@@ -234,35 +376,42 @@ export class CatalogController {
 
   @Public()
   @Get('products/batch')
-  getProductsBatch(@Query('ids') ids?: string) {
+  async getProductsBatch(@Query('ids') ids?: string) {
     const requested = (ids ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
     if (requested.length === 0) return [];
-    const found = this.db.products.filter(
+    const snap = await this.loadSnapshot();
+    const found = snap.products.filter(
       (p) => p.isActive && requested.includes(p.id),
     );
     return found.map((product) => {
-      const variants = this.db.variants
-        .filter((v) => v.productId === product.id)
-        .map((v) => ({
-          ...this.sanitizeVariant(v),
-          availableStock: this.db.inventory
-            .filter((i) => i.variantId === v.id)
-            .reduce((s, r) => s + Math.max(0, r.onHand - r.reserved), 0),
-        }));
-      return { ...this.sanitizeProduct(product), variants };
+      const sourceVariants = snap.variants.filter(
+        (v) => v.productId === product.id,
+      );
+      const variantIds = new Set(sourceVariants.map((v) => v.id));
+      const inventory = snap.inventory.filter((inv) =>
+        variantIds.has(inv.variantId),
+      );
+      const variants = sourceVariants.map((v) => ({
+        ...this.sanitizeVariant(v),
+        availableStock: inventory
+          .filter((i) => i.variantId === v.id)
+          .reduce((s, r) => s + Math.max(0, r.onHand - r.reserved), 0),
+      }));
+      return { ...this.sanitizeProduct(product), variants, inventory };
     });
   }
 
   @Public()
   @Get('products/:slug/related')
-  getRelatedProducts(
+  async getRelatedProducts(
     @Param('slug') slug: string,
     @Query('limit') limitRaw?: string,
   ) {
-    const product = this.db.products.find(
+    const snap = await this.loadSnapshot();
+    const product = snap.products.find(
       (p) => p.isActive && p.slug === slug,
     );
     if (!product) {
@@ -273,7 +422,7 @@ export class CatalogController {
       Number.isFinite(parsedLimit) && parsedLimit > 0
         ? Math.min(Math.floor(parsedLimit), 12)
         : 3;
-    return this.db.products
+    return snap.products
       .filter(
         (p) =>
           p.isActive &&
@@ -286,20 +435,27 @@ export class CatalogController {
 
   @Public()
   @Get('products/:slug')
-  getProductBySlug(@Param('slug') slug: string) {
-    const product = this.db.products.find(
+  async getProductBySlug(@Param('slug') slug: string) {
+    const snap = await this.loadSnapshot();
+    const product = snap.products.find(
       (p) => p.isActive && p.slug === slug,
     );
     if (!product) {
       throw new NotFoundException('Product not found');
     }
-    const variants = this.db.variants
-      .filter((v) => v.productId === product.id)
-      .map((v) => this.sanitizeVariant(v));
-    const variantIds = new Set(variants.map((v) => v.id));
-    const inventory = this.db.inventory.filter((inv) =>
+    const rawVariants = snap.variants.filter(
+      (v) => v.productId === product.id,
+    );
+    const variantIds = new Set(rawVariants.map((v) => v.id));
+    const inventory = snap.inventory.filter((inv) =>
       variantIds.has(inv.variantId),
     );
+    const variants = rawVariants.map((v) => ({
+      ...this.sanitizeVariant(v),
+      availableStock: inventory
+        .filter((i) => i.variantId === v.id)
+        .reduce((s, r) => s + Math.max(0, r.onHand - r.reserved), 0),
+    }));
     return {
       product: this.sanitizeProduct(product),
       variants,
@@ -307,79 +463,287 @@ export class CatalogController {
     };
   }
 
-  @RequirePermission('catalog:write')
+  /**
+   * Creates a product with its variants and optional opening stock in one
+   * transaction. Accepts either explicit `variants` or a `colors` × `sizes`
+   * matrix (the admin form's shape).
+   */
+  @RequirePermission('catalog:create')
   @Post('products/with-variants')
-  createProductWithVariants(@Body() body: any) {
+  async createProductWithVariants(@Body() body: any) {
+    if (!body?.nameEn || !body?.categoryId) {
+      throw new BadRequestException('nameEn and categoryId are required');
+    }
     const now = new Date().toISOString();
+    const salePriceRaw = body.discountPricePoisha ?? body.salePricePoisha;
+    const salePrice =
+      salePriceRaw !== undefined && salePriceRaw !== null && Number(salePriceRaw) > 0
+        ? Number(salePriceRaw)
+        : undefined;
+    const productId = `prod-${randomUUID().slice(0, 8)}`;
+    const slug = body.slug || `product-${Date.now()}`;
     const product: Product = {
-      id: `prod-${randomUUID().slice(0, 8)}`,
-      slug: body.slug || `product-${Date.now()}`,
+      id: productId,
+      slug,
       categoryId: body.categoryId,
       nameEn: body.nameEn,
       nameBn: body.nameBn || body.nameEn,
       descriptionEn: body.descriptionEn || '',
       descriptionBn: body.descriptionBn || '',
       basePricePoisha: Number(body.basePricePoisha),
-      salePricePoisha: body.salePricePoisha
-        ? Number(body.salePricePoisha)
-        : undefined,
+      salePricePoisha: salePrice,
       costPoisha: Number(body.costPoisha ?? 0),
-      images: Array.isArray(body.images) ? body.images : [],
-      isActive: true,
+      brand: body.brand || 'Alpona',
+      fabric: body.fabric || '',
+      tags: Array.isArray(body.tags) ? body.tags : [],
+      images: Array.isArray(body.images)
+        ? body.images.filter((img: unknown) => typeof img === 'string')
+        : [],
+      isActive: body.isPublished ?? body.isActive ?? true,
       createdAt: now,
     };
-    this.db.products.push(product);
 
-    const createdVariants: ProductVariant[] = (body.variants || []).map(
-      (v: any) => {
-        const variant: ProductVariant = {
-          id: `var-${randomUUID().slice(0, 8)}`,
-          productId: product.id,
-          sku: v.sku,
-          color: v.color,
-          size: v.size,
-          pricePoisha: Number(v.pricePoisha ?? product.basePricePoisha),
-          salePricePoisha: v.salePricePoisha
-            ? Number(v.salePricePoisha)
-            : product.salePricePoisha,
-          costPoisha: Number(v.costPoisha ?? product.costPoisha),
-          imageUrl: v.imageUrl,
-        };
-        this.db.variants.push(variant);
-        return variant;
-      },
+    let variantInputs: any[] = Array.isArray(body.variants) ? body.variants : [];
+    if (variantInputs.length === 0) {
+      const colors: any[] = Array.isArray(body.colors) ? body.colors : [];
+      const sizes: string[] = Array.isArray(body.sizes) ? body.sizes : [];
+      const prefix = product.slug
+        .split('-')
+        .map((part) => part.slice(0, 3).toUpperCase())
+        .slice(0, 3)
+        .join('-');
+      for (const color of colors) {
+        for (const size of sizes) {
+          const colorCode = String(color.colorName ?? '')
+            .replace(/[^A-Za-z0-9]/g, '')
+            .slice(0, 3)
+            .toUpperCase();
+          variantInputs.push({
+            sku: `${prefix}-${colorCode || 'CLR'}-${String(size).toUpperCase()}`,
+            color: color.colorName,
+            colorHex: color.colorHex,
+            size,
+          });
+        }
+      }
+    }
+    if (variantInputs.length === 0) {
+      variantInputs = [
+        {
+          sku: `${product.slug.toUpperCase().slice(0, 8)}-OS`,
+          color: body.colors?.[0]?.colorName ?? 'Default',
+          colorHex: body.colors?.[0]?.colorHex,
+          size: body.sizes?.[0] ?? 'OS',
+        },
+      ];
+    }
+
+    const createdVariants: ProductVariant[] = variantInputs.map((v: any) => ({
+      id: `var-${randomUUID().slice(0, 8)}`,
+      productId,
+      sku: v.sku,
+      color: v.color,
+      colorHex: v.colorHex,
+      size: v.size,
+      pricePoisha: Number(v.pricePoisha ?? product.basePricePoisha),
+      salePricePoisha:
+        v.salePricePoisha !== undefined
+          ? Number(v.salePricePoisha)
+          : product.salePricePoisha,
+      costPoisha: Number(v.costPoisha ?? product.costPoisha),
+      imageUrl: v.imageUrl,
+    }));
+
+    const initialStock = Math.max(
+      0,
+      Math.min(500, Number(body.initialStockPerOutlet ?? 0) || 0),
     );
 
+    const { createdInventory, category } = await this.db.tx(async (client) => {
+      await client.query(
+        `INSERT INTO products
+           (id, slug, category_id, name_en, name_bn, description_en, description_bn,
+            base_price_poisha, sale_price_poisha, cost_poisha, brand, fabric, tags, images,
+            is_active, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16)`,
+        [
+          product.id,
+          product.slug,
+          product.categoryId,
+          product.nameEn,
+          product.nameBn,
+          product.descriptionEn,
+          product.descriptionBn,
+          product.basePricePoisha,
+          product.salePricePoisha ?? null,
+          product.costPoisha,
+          product.brand ?? null,
+          product.fabric ?? null,
+          JSON.stringify(product.tags ?? []),
+          JSON.stringify(product.images),
+          product.isActive,
+          now,
+        ],
+      );
+
+      for (const variant of createdVariants) {
+        await client.query(
+          `INSERT INTO product_variants
+             (id, product_id, sku, color, color_hex, size, price_poisha, sale_price_poisha, cost_poisha, image_url)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [
+            variant.id,
+            variant.productId,
+            variant.sku,
+            variant.color,
+            variant.colorHex ?? null,
+            variant.size,
+            variant.pricePoisha,
+            variant.salePricePoisha ?? null,
+            variant.costPoisha,
+            variant.imageUrl ?? null,
+          ],
+        );
+      }
+
+      const createdInventory: InventoryRecord[] = [];
+      if (initialStock > 0) {
+        const outletRes = await client.query(
+          'SELECT id FROM outlets WHERE is_active = TRUE',
+        );
+        for (const outletRow of outletRes.rows) {
+          for (const variant of createdVariants) {
+            const record: InventoryRecord = {
+              id: `inv-${randomUUID().slice(0, 8)}`,
+              variantId: variant.id,
+              sku: variant.sku,
+              outletId: outletRow.id,
+              onHand: initialStock,
+              reserved: 0,
+              updatedAt: now,
+            };
+            await client.query(
+              `INSERT INTO inventory (id, variant_id, sku, outlet_id, on_hand, reserved, updated_at)
+               VALUES ($1,$2,$3,$4,$5,0,$6)`,
+              [record.id, record.variantId, record.sku, record.outletId, record.onHand, now],
+            );
+            await client.query(
+              `INSERT INTO stock_movements
+                 (id, variant_id, sku, outlet_id, before_on_hand, delta, after_on_hand, reason, reference_type, reference_id, actor_id, created_at)
+               VALUES ($1,$2,$3,$4,0,$5,$5,'STOCK_IN','purchase',$6,'system',$7)`,
+              [
+                `sm-${randomUUID().slice(0, 8)}`,
+                variant.id,
+                variant.sku,
+                outletRow.id,
+                initialStock,
+                product.id,
+                now,
+              ],
+            );
+            createdInventory.push(record);
+          }
+        }
+      }
+
+      const categoryRow = await client.query(
+        'SELECT * FROM categories WHERE id = $1',
+        [product.categoryId],
+      );
+      return {
+        createdInventory,
+        category: categoryRow.rows[0] ? mapCategory(categoryRow.rows[0]) : null,
+      };
+    });
+
     return {
-      ...this.sanitizeProduct(product),
+      product: this.sanitizeProduct(product),
+      category,
       variants: createdVariants.map((v) => this.sanitizeVariant(v)),
+      inventory: createdInventory,
     };
+  }
+
+  /** Legacy simple create endpoint used by older admin clients. */
+  @RequirePermission('catalog:create')
+  @Post('products')
+  async createProduct(@Body() body: any) {
+    return this.createProductWithVariants({
+      ...body,
+      initialStockPerOutlet: body?.initialStockPerOutlet ?? body?.initialStock ?? 0,
+    });
   }
 
   @Public()
   @Get('products/:idOrSlug')
-  getProduct(@Param('idOrSlug') idOrSlug: string) {
-    const product = this.db.products.find(
+  async getProduct(@Param('idOrSlug') idOrSlug: string) {
+    const snap = await this.loadSnapshot();
+    const product = snap.products.find(
       (p) => p.id === idOrSlug || p.slug === idOrSlug,
     );
     if (!product) throw new NotFoundException('Product not found');
-    const variants = this.db.variants
+    const variants = snap.variants
       .filter((v) => v.productId === product.id)
       .map((v) => ({
         ...this.sanitizeVariant(v),
-        availableStock: this.db.inventory
+        availableStock: snap.inventory
           .filter((i) => i.variantId === v.id)
           .reduce((s, r) => s + Math.max(0, r.onHand - r.reserved), 0),
       }));
     return { ...this.sanitizeProduct(product), variants };
   }
 
-  @RequirePermission('catalog:write')
+  @RequirePermission('catalog:update')
   @Patch('products/:id')
-  updateProduct(@Param('id') id: string, @Body() body: any) {
-    const product = this.db.products.find((p) => p.id === id);
-    if (!product) throw new NotFoundException('Product not found');
-    Object.assign(product, body);
-    return this.sanitizeProduct(product);
+  async updateProduct(@Param('id') id: string, @Body() body: any) {
+    const existing = await this.db.one('SELECT * FROM products WHERE id = $1', [id]);
+    if (!existing) throw new NotFoundException('Product not found');
+
+    const patch: Record<string, unknown> = { ...(body ?? {}) };
+    if (patch.discountPricePoisha !== undefined && patch.salePricePoisha === undefined) {
+      patch.salePricePoisha = patch.discountPricePoisha;
+    }
+    if (patch.isPublished !== undefined && patch.isActive === undefined) {
+      patch.isActive = patch.isPublished;
+    }
+
+    const columnMap: Record<string, { column: string; json?: boolean }> = {
+      slug: { column: 'slug' },
+      categoryId: { column: 'category_id' },
+      nameEn: { column: 'name_en' },
+      nameBn: { column: 'name_bn' },
+      descriptionEn: { column: 'description_en' },
+      descriptionBn: { column: 'description_bn' },
+      basePricePoisha: { column: 'base_price_poisha' },
+      salePricePoisha: { column: 'sale_price_poisha' },
+      costPoisha: { column: 'cost_poisha' },
+      brand: { column: 'brand' },
+      fabric: { column: 'fabric' },
+      tags: { column: 'tags', json: true },
+      images: { column: 'images', json: true },
+      isActive: { column: 'is_active' },
+    };
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    for (const [key, spec] of Object.entries(columnMap)) {
+      if (patch[key] !== undefined) {
+        values.push(
+          spec.json
+            ? JSON.stringify(Array.isArray(patch[key]) ? patch[key] : [])
+            : patch[key] === null && key === 'salePricePoisha'
+              ? null
+              : patch[key],
+        );
+        const placeholder = spec.json ? `$${values.length}::jsonb` : `$${values.length}`;
+        sets.push(`${spec.column} = ${placeholder}`);
+      }
+    }
+    if (sets.length === 0) return this.sanitizeProduct(mapProduct(existing));
+    values.push(id);
+    const row = await this.db.one(
+      `UPDATE products SET ${sets.join(', ')} WHERE id = $${values.length} RETURNING *`,
+      values,
+    );
+    return this.sanitizeProduct(mapProduct(row!));
   }
 }

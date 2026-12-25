@@ -15,8 +15,16 @@ describe('AppController', () => {
   });
 
   describe('root', () => {
-    it('should return "Hello World!"', () => {
-      expect(appController.getHello()).toBe('Hello World!');
+    it('should return the service greeting', () => {
+      expect(appController.getHello()).toBe('alpona is running: 4000');
+    });
+  });
+
+  describe('health', () => {
+    it('should return ok with a timestamp', () => {
+      const result = appController.health();
+      expect(result.status).toBe('ok');
+      expect(typeof result.timestamp).toBe('string');
     });
   });
 });

@@ -9,6 +9,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
 import { verifyJwt } from '../../common/utils/crypto.util';
+import { getJwtSecret } from '../../common/utils/jwt-secret.util';
 import { UserRole } from '../../db/database.types';
 import { AuthContext, Permission, assertCan } from './auth.types';
 
@@ -31,8 +32,7 @@ export const CurrentUser = createParamDecorator(
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  private readonly jwtSecret =
-    process.env.JWT_SECRET || 'alpona-dev-secret-change-in-production-32chars';
+  private readonly jwtSecret = getJwtSecret();
 
   constructor(private readonly reflector: Reflector) {}
 

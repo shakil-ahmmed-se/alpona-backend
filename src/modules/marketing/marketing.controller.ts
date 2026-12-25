@@ -1,15 +1,24 @@
 import {
+  BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
   NotFoundException,
   Param,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DatabaseService } from '../../db/database.service';
+import {
+  mapCoupon,
+  mapFlashSale,
+  mapReturnRequest,
+  mapReview,
+} from '../../db/mappers';
 import { CurrentUser, Public, RequirePermission } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/auth.types';
 
@@ -19,140 +28,261 @@ export class MarketingController {
 
   @Public()
   @Get('coupons')
-  listCoupons() {
-    return this.db.coupons.filter((c) => c.isActive);
+  async listCoupons() {
+    const rows = await this.db.rows(
+      'SELECT * FROM coupons WHERE is_active = TRUE ORDER BY id',
+    );
+    return rows.map(mapCoupon);
+  }
+
+  /** Staff view includes paused/expired coupons, unlike the public list. */
+  @RequirePermission('coupons:write')
+  @Get('coupons/admin')
+  async listAllCoupons() {
+    const rows = await this.db.rows(
+      'SELECT * FROM coupons ORDER BY is_active DESC, code',
+    );
+    return rows.map(mapCoupon);
   }
 
   @RequirePermission('coupons:write')
   @Post('coupons')
-  createCoupon(@Body() body: any) {
-    const coupon = {
-      id: `coup-${randomUUID().slice(0, 8)}`,
-      code: String(body.code).trim().toUpperCase(),
-      discountType: body.discountType || 'PERCENT',
-      value: Number(body.value),
-      minOrderPoisha: Number(body.minOrderPoisha ?? 0),
-      maxDiscountPoisha: body.maxDiscountPoisha
+  async createCoupon(@Body() body: any) {
+    const code = String(body?.code ?? '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    if (code.length < 3) {
+      throw new BadRequestException('Coupon code must be at least 3 letters/numbers');
+    }
+    const existing = await this.db.one(
+      'SELECT id FROM coupons WHERE UPPER(code) = UPPER($1) LIMIT 1',
+      [code],
+    );
+    if (existing) {
+      throw new ConflictException(`Coupon "${code}" already exists`);
+    }
+    const rawType = String(body?.discountType ?? 'PERCENT').toUpperCase();
+    const discountType: 'PERCENT' | 'FIXED_POISHA' =
+      rawType === 'FIXED' || rawType === 'FIXED_POISHA' || rawType === 'FIXED_AMOUNT'
+        ? 'FIXED_POISHA'
+        : 'PERCENT';
+    const value = Number(body?.value ?? body?.discountValue ?? 0);
+    if (!Number.isFinite(value) || value <= 0) {
+      throw new BadRequestException('Discount value must be a positive number');
+    }
+    if (discountType === 'PERCENT' && value > 90) {
+      throw new BadRequestException('Percentage discount cannot exceed 90%');
+    }
+    const minOrderPoisha = Number(body?.minOrderPoisha ?? body?.minCartPoisha ?? 0);
+    if (!Number.isFinite(minOrderPoisha) || minOrderPoisha < 0) {
+      throw new BadRequestException('Minimum order cannot be negative');
+    }
+    const maxDiscountPoisha =
+      body?.maxDiscountPoisha !== undefined && body?.maxDiscountPoisha !== null
         ? Number(body.maxDiscountPoisha)
-        : undefined,
-      isActive: true,
-      expiresAt: body.expiresAt,
-    };
-    this.db.coupons.push(coupon);
-    return coupon;
+        : undefined;
+    if (
+      maxDiscountPoisha !== undefined &&
+      (!Number.isFinite(maxDiscountPoisha) || maxDiscountPoisha < 0)
+    ) {
+      throw new BadRequestException('Max discount cannot be negative');
+    }
+    const expiresAt =
+      typeof body?.expiresAt === 'string' && body.expiresAt
+        ? body.expiresAt
+        : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    if (Number.isNaN(new Date(expiresAt).getTime())) {
+      throw new BadRequestException('Invalid expiry date');
+    }
+    const row = await this.db.one(
+      `INSERT INTO coupons
+         (id, code, discount_type, value, min_order_poisha, max_discount_poisha, is_active, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7)
+       RETURNING *`,
+      [
+        `coup-${randomUUID().slice(0, 8)}`,
+        code,
+        discountType,
+        Math.round(value),
+        Math.round(minOrderPoisha),
+        maxDiscountPoisha !== undefined ? Math.round(maxDiscountPoisha) : null,
+        expiresAt,
+      ],
+    );
+    return mapCoupon(row!);
+  }
+
+  @RequirePermission('coupons:write')
+  @Patch('coupons/:id')
+  async updateCoupon(
+    @Param('id') id: string,
+    @Body() body: { isActive?: boolean },
+  ) {
+    if (typeof body?.isActive !== 'boolean') {
+      throw new BadRequestException('isActive must be a boolean');
+    }
+    const row = await this.db.one(
+      'UPDATE coupons SET is_active = $1 WHERE id = $2 RETURNING *',
+      [body.isActive, id],
+    );
+    if (!row) throw new NotFoundException('Coupon not found');
+    return mapCoupon(row);
   }
 
   @RequirePermission('coupons:write')
   @Delete('coupons/:id')
-  deleteCoupon(@Param('id') id: string) {
-    const idx = this.db.coupons.findIndex((c) => c.id === id);
-    if (idx === -1) throw new NotFoundException('Coupon not found');
-    this.db.coupons.splice(idx, 1);
+  async deleteCoupon(@Param('id') id: string) {
+    const row = await this.db.one(
+      'DELETE FROM coupons WHERE id = $1 RETURNING id',
+      [id],
+    );
+    if (!row) throw new NotFoundException('Coupon not found');
     return { deleted: true };
   }
 
   @Public()
   @Get('flash-sales/active')
-  activeFlashSales() {
-    const now = Date.now();
-    return this.db.flashSales.filter(
-      (fs) =>
-        fs.isActive &&
-        new Date(fs.startsAt).getTime() <= now &&
-        new Date(fs.endsAt).getTime() >= now,
+  async activeFlashSales() {
+    const rows = await this.db.rows(
+      `SELECT * FROM flash_sales
+       WHERE is_active = TRUE AND starts_at <= NOW() AND ends_at >= NOW()
+       ORDER BY starts_at`,
     );
+    return rows.map(mapFlashSale);
   }
 
   @Public()
   @Get('reviews')
-  listReviews(@Query('productId') productId?: string) {
-    return this.db.reviews.filter(
-      (r) => r.isApproved && (!productId || r.productId === productId),
-    );
+  async listReviews(@Query('productId') productId?: string) {
+    const rows = productId
+      ? await this.db.rows(
+          'SELECT * FROM reviews WHERE is_approved = TRUE AND product_id = $1 ORDER BY created_at DESC',
+          [productId],
+        )
+      : await this.db.rows(
+          'SELECT * FROM reviews WHERE is_approved = TRUE ORDER BY created_at DESC',
+        );
+    return rows.map(mapReview);
   }
 
   @Post('reviews')
-  createReview(@CurrentUser() user: AuthContext, @Body() body: any) {
-    const review = {
-      id: `rev-${randomUUID().slice(0, 8)}`,
-      productId: body.productId,
-      customerId: user.userId,
-      customerName: body.customerName || 'Verified Buyer',
-      rating: Math.min(5, Math.max(1, Number(body.rating))),
-      comment: String(body.comment || ''),
-      photoUrls: Array.isArray(body.photoUrls) ? body.photoUrls : [],
-      isApproved: true,
-      createdAt: new Date().toISOString(),
-    };
-    this.db.reviews.push(review);
-    return review;
+  async createReview(@CurrentUser() user: AuthContext, @Body() body: any) {
+    const row = await this.db.one(
+      `INSERT INTO reviews
+         (id, product_id, customer_id, customer_name, rating, comment, photo_urls, is_approved, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, TRUE, $8)
+       RETURNING *`,
+      [
+        `rev-${randomUUID().slice(0, 8)}`,
+        body.productId,
+        user.userId,
+        body.customerName || 'Verified Buyer',
+        Math.min(5, Math.max(1, Number(body.rating) || 5)),
+        String(body.comment || ''),
+        JSON.stringify(Array.isArray(body.photoUrls) ? body.photoUrls : []),
+        new Date().toISOString(),
+      ],
+    );
+    return mapReview(row!);
   }
 
   @RequirePermission('reviews:moderate')
   @Post('reviews/:id/reply')
-  replyReview(@Param('id') id: string, @Body() body: { reply: string }) {
-    const rev = this.db.reviews.find((r) => r.id === id);
-    if (!rev) throw new NotFoundException('Review not found');
-    rev.sellerReply = body.reply;
-    return rev;
+  async replyReview(@Param('id') id: string, @Body() body: { reply: string }) {
+    const row = await this.db.one(
+      'UPDATE reviews SET seller_reply = $1 WHERE id = $2 RETURNING *',
+      [body.reply, id],
+    );
+    if (!row) throw new NotFoundException('Review not found');
+    return mapReview(row);
   }
 
   @RequirePermission('reviews:moderate')
   @Delete('reviews/:id')
-  deleteReview(@Param('id') id: string) {
-    const idx = this.db.reviews.findIndex((r) => r.id === id);
-    if (idx === -1) throw new NotFoundException('Review not found');
-    this.db.reviews.splice(idx, 1);
+  async deleteReview(@Param('id') id: string) {
+    const row = await this.db.one(
+      'DELETE FROM reviews WHERE id = $1 RETURNING id',
+      [id],
+    );
+    if (!row) throw new NotFoundException('Review not found');
     return { deleted: true };
   }
 
   @Post('returns')
-  createReturn(@CurrentUser() user: AuthContext, @Body() body: any) {
-    const ret = {
-      id: `ret-${randomUUID().slice(0, 8)}`,
-      orderId: body.orderId,
-      customerId: user.userId,
-      reason: body.reason,
-      status: 'REQUESTED' as const,
-      createdAt: new Date().toISOString(),
-    };
-    this.db.returnRequests.push(ret);
-    return ret;
+  async createReturn(@CurrentUser() user: AuthContext, @Body() body: any) {
+    const row = await this.db.one(
+      `INSERT INTO return_requests (id, order_id, customer_id, reason, status, created_at)
+       VALUES ($1, $2, $3, $4, 'REQUESTED', $5)
+       RETURNING *`,
+      [
+        `ret-${randomUUID().slice(0, 8)}`,
+        body.orderId,
+        user.userId,
+        body.reason,
+        new Date().toISOString(),
+      ],
+    );
+    return mapReturnRequest(row!);
   }
 
   @Get('returns')
-  listReturns(@CurrentUser() user: AuthContext) {
-    if (user.role === 'customer') {
-      return this.db.returnRequests.filter((r) => r.customerId === user.userId);
-    }
-    return this.db.returnRequests;
+  async listReturns(@CurrentUser() user: AuthContext) {
+    const rows =
+      user.role === 'customer'
+        ? await this.db.rows(
+            'SELECT * FROM return_requests WHERE customer_id = $1 ORDER BY created_at DESC',
+            [user.userId],
+          )
+        : await this.db.rows(
+            'SELECT * FROM return_requests ORDER BY created_at DESC',
+          );
+    return rows.map(mapReturnRequest);
   }
 
   @Public()
   @Post('support/contact')
-  contactSupport(@Body() body: any) {
+  async contactSupport(@Body() body: any) {
+    const now = new Date().toISOString();
     const msg = {
       id: `msg-${randomUUID().slice(0, 8)}`,
       name: body.name,
       email: body.email,
       phone: body.phone,
       message: body.message,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     };
-    this.db.contactMessages.push(msg);
+    await this.db.query(
+      `INSERT INTO contact_messages (id, name, email, phone, message, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [msg.id, msg.name, msg.email, msg.phone ?? null, msg.message, now],
+    );
     return msg;
   }
 
   @Public()
   @Post('newsletter')
-  subscribeNewsletter(@Body() body: { email: string }) {
-    const sub = {
-      id: `sub-${randomUUID().slice(0, 8)}`,
-      email: body.email,
-      createdAt: new Date().toISOString(),
+  async subscribeNewsletter(@Body() body: { email: string }) {
+    const email = String(body?.email ?? '').trim().toLowerCase();
+    if (!email) {
+      throw new BadRequestException('Email is required');
+    }
+    const now = new Date().toISOString();
+    const row = await this.db.one(
+      `INSERT INTO newsletter_subscribers (id, email, created_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
+       RETURNING *`,
+      [`sub-${randomUUID().slice(0, 8)}`, email, now],
+    );
+    return {
+      id: row!.id,
+      email: row!.email,
+      createdAt:
+        row!.created_at instanceof Date
+          ? row!.created_at.toISOString()
+          : String(row!.created_at ?? now),
     };
-    this.db.newsletterSubscribers.push(sub);
-    return sub;
   }
 
   @Public()

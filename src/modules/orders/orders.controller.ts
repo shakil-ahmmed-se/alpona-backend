@@ -9,9 +9,9 @@ import {
   Query,
 } from '@nestjs/common';
 import { RateLimit } from '../../common/guards/rate-limit.guard';
-import { OrderStatus, PaymentMethod } from '../../db/database.types';
 import { CurrentUser, Public, RequirePermission } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/auth.types';
+import { CheckoutDto, StaffOrderDto } from './dto/checkout.dto';
 import { OrdersService } from './orders.service';
 
 @Controller()
@@ -22,7 +22,7 @@ export class OrdersController {
   @RateLimit(20, 60_000)
   @Post('checkout')
   checkout(
-    @Body() body: any,
+    @Body() body: CheckoutDto,
     @Headers('idempotency-key') idempotencyKey?: string,
   ) {
     return this.ordersService.checkout(body, idempotencyKey);
@@ -36,20 +36,11 @@ export class OrdersController {
     return this.ordersService.listOrders(user, outletId);
   }
 
-  @RequirePermission('orders:write')
+  @RequirePermission('order:create:social')
   @Post('orders/staff')
   createStaffOrder(
     @CurrentUser() user: AuthContext,
-    @Body()
-    body: {
-      outletId: string;
-      channel: 'POS' | 'SOCIAL';
-      customerName: string;
-      customerPhone: string;
-      items: Array<{ sku: string; quantity: number }>;
-      discountPercent?: number;
-      paymentMethod: PaymentMethod;
-    },
+    @Body() body: StaffOrderDto,
     @Headers('idempotency-key') idempotencyKey?: string,
   ) {
     return this.ordersService.createStaffOrder(user, body, idempotencyKey);
@@ -66,13 +57,19 @@ export class OrdersController {
 
   @Public()
   @Post('orders/track/cancel')
-  cancelTrackedOrder(@Body() body: { orderNumber: string; phone: string }) {
-    return this.ordersService.cancelTrackedOrder(body.orderNumber, body.phone);
+  cancelTrackedOrder(
+    @Body() body: { orderNumber: string; phone: string; reason?: string },
+  ) {
+    return this.ordersService.cancelTrackedOrder(
+      body.orderNumber,
+      body.phone,
+      body.reason,
+    );
   }
 
   @Get('orders/:id')
   getOrder(@CurrentUser() user: AuthContext, @Param('id') id: string) {
-    return this.ordersService.getOrder(user, id);
+    return this.ordersService.getOrderWithItems(user, id);
   }
 
   @Get('orders/:id/bundle')
@@ -80,68 +77,71 @@ export class OrdersController {
     return this.ordersService.getOrderBundle(user, id);
   }
 
-  @RequirePermission('orders:write')
+  @RequirePermission('order:update:status')
   @Patch('orders/:id/status')
   updateStatus(
     @CurrentUser() user: AuthContext,
     @Param('id') id: string,
-    @Body() body: { status: OrderStatus },
+    @Body() body: { status: string },
   ) {
     return this.ordersService.updateStatus(user, id, body.status);
   }
 
-  @RequirePermission('orders:write')
+  @RequirePermission('payment:collect_cod')
   @Post('orders/:id/collect-cod')
   collectCod(
     @CurrentUser() user: AuthContext,
     @Param('id') id: string,
-    @Body() body: { amountPoisha: number },
+    @Body() body: { amountPoisha?: number },
   ) {
-    return this.ordersService.collectCod(user, id, body.amountPoisha);
+    return this.ordersService.collectCod(user, id, body?.amountPoisha);
   }
 
-  @RequirePermission('orders:write')
+  @RequirePermission('courier:book')
   @Post('orders/:id/courier')
   assignCourier(
     @CurrentUser() user: AuthContext,
     @Param('id') id: string,
-    @Body() body: { partner: string; trackingId?: string },
+    @Body() body: { partner?: string; courierPartner?: string; trackingId?: string },
   ) {
     return this.ordersService.assignCourier(
       user,
       id,
-      body.partner,
+      body.partner ?? body.courierPartner ?? '',
       body.trackingId,
     );
   }
 
-  @RequirePermission('orders:reconcile_cod')
+  @RequirePermission('payment:collect_cod')
   @Post('orders/:id/reconcile-cod')
   reconcileCod(@CurrentUser() user: AuthContext, @Param('id') id: string) {
     return this.ordersService.reconcileCod(user, id);
   }
 
-  @RequirePermission('orders:refund')
+  @RequirePermission('order:refund')
   @Post('orders/:id/refund')
   refundOrder(
     @CurrentUser() user: AuthContext,
     @Param('id') id: string,
-    @Body() body: { amountPoisha: number; reason: string },
+    @Body() body: { amountPoisha: number; reason: string; restock?: boolean },
   ) {
     return this.ordersService.refundOrder(
       user,
       id,
       body.amountPoisha,
       body.reason,
+      body.restock !== false,
     );
   }
 
-  @RequirePermission('orders:read')
+  @RequirePermission('order:read:outlet')
   @Get('shipments')
-  listShipments(@CurrentUser() user: AuthContext) {
-    return this.ordersService
-      .listOrders(user)
-      .filter((o) => Boolean(o.courierPartner));
+  async listShipments(
+    @CurrentUser() user: AuthContext,
+    @Query('outletId') outletId?: string,
+  ) {
+    const orders = await this.ordersService.listOrders(user, outletId);
+    return orders.filter((o) => Boolean(o.courierPartner));
   }
 
   @Get('invoices/:orderId')
