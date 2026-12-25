@@ -11,6 +11,7 @@ import {
   hashOtp,
   signJwt,
   verifyPassword,
+  hashPassword,
 } from '../../common/utils/crypto.util';
 import { getJwtSecret } from '../../common/utils/jwt-secret.util';
 import { normalizeBdPhone } from '../../common/utils/phone.util';
@@ -126,6 +127,40 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
+    return this.issueToken(user);
+  }
+
+  async register(name: string, email: string, password: string, phone?: string) {
+    if (!email || !password) {
+      throw new BadRequestException('Email and password are required');
+    }
+    const existing = await this.db.one(
+      'SELECT id FROM users WHERE LOWER(email) = LOWER($1)',
+      [email],
+    );
+    if (existing) {
+      throw new BadRequestException('Email already registered');
+    }
+    const now = new Date().toISOString();
+    const user: User = {
+      id: `usr-${randomUUID().slice(0, 8)}`,
+      name: name || email.split('@')[0],
+      email,
+      phone: phone || '',
+      passwordHash: hashPassword(password),
+      role: 'customer',
+      outletIds: [],
+      isActive: true,
+      createdAt: now,
+    };
+    await this.db.tx(async (client) => {
+      await client.query(
+        `INSERT INTO users (id, name, email, phone, password_hash, role, outlet_ids, is_active, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, TRUE, $7)`,
+        [user.id, user.name, user.email, user.phone, user.passwordHash, user.role, now],
+      );
+      await this.ensureCustomerForUser(client, user, phone || '');
+    });
     return this.issueToken(user);
   }
 

@@ -18,6 +18,13 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Public()
+  @RateLimit(5, 60_000)
+  @Post('register')
+  register(@Body() body: { name: string; email: string; password: string; phone?: string }) {
+    return this.authService.register(body.name, body.email, body.password, body.phone);
+  }
+
+  @Public()
   @RateLimit(10, 60_000)
   @Post('login')
   login(@Body() body: { emailOrPhone?: string; email?: string; password: string }) {
