@@ -157,7 +157,7 @@ export class AuthService {
       await client.query(
         `INSERT INTO users (id, name, email, phone, password_hash, role, outlet_ids, is_active, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, TRUE, $7)`,
-        [user.id, user.name, user.email, user.phone, user.passwordHash, user.role, now],
+        [user.id, user.name, user.email, user.phone || null, user.passwordHash, user.role, now],
       );
       await this.ensureCustomerForUser(client, user, phone || '');
     });
