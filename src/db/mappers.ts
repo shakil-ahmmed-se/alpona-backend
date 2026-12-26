@@ -1,6 +1,8 @@
 import {
   AuditLog,
   Category,
+  ContactMessage,
+  ContactMessageStatus,
   Coupon,
   Customer,
   CustomerAddress,
@@ -419,5 +421,25 @@ export function mapRefund(r: Row): Refund {
     restockOutletId: r.restock_outlet_id ?? null,
     issuedBy: r.issued_by,
     createdAt: toIso(r.created_at),
+  };
+}
+
+export function mapContactMessage(r: Row): ContactMessage {
+  return {
+    id: r.id,
+    name: r.name,
+    email: r.email,
+    phone: r.phone ?? null,
+    subject: r.subject ?? 'General inquiry',
+    message: r.message,
+    branchId: r.branch_id ?? null,
+    branchNameEn: r.branch_name_en ?? null,
+    branchNameBn: r.branch_name_bn ?? null,
+    status: (r.status ?? 'NEW') as ContactMessageStatus,
+    assignedTo: r.assigned_to ?? null,
+    assignedToName: r.assigned_to_name ?? null,
+    adminNotes: r.admin_notes ?? null,
+    createdAt: toIso(r.created_at),
+    updatedAt: toIso(r.updated_at ?? r.created_at),
   };
 }

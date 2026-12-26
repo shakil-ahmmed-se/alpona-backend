@@ -10,6 +10,7 @@ import { JwtAuthGuard } from './modules/auth/auth.guard';
 import { AuthModule } from './modules/auth/auth.module';
 import { CartModule } from './modules/cart/cart.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
+import { ContactModule } from './modules/contact/contact.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { MarketingModule } from './modules/marketing/marketing.module';
@@ -22,6 +23,7 @@ import { WishlistModule } from './modules/wishlist/wishlist.module';
     DatabaseModule,
     AuthModule,
     CatalogModule,
+    ContactModule,
     CartModule,
     OrdersModule,
     PaymentsModule,

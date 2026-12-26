@@ -42,6 +42,10 @@ export const PERMISSIONS = [
   // Marketing module extensions (not part of the original 33-key matrix).
   'coupons:write',
   'reviews:moderate',
+  // Customer contact inbox (scoped by branch/outlet on the backend).
+  'contact:read',
+  'contact:update',
+  'contact:assign',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -69,6 +73,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'customer:read',
     'report:view:sales_own',
     'courier:book',
+    'contact:read',
+    'contact:update',
   ],
   manager: [
     'catalog:read',
@@ -97,6 +103,9 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'courier:book',
     'coupons:write',
     'reviews:moderate',
+    'contact:read',
+    'contact:update',
+    'contact:assign',
   ],
   admin: [...PERMISSIONS],
 };

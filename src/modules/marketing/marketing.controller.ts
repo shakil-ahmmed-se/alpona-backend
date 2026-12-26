@@ -315,26 +315,6 @@ export class MarketingController {
   }
 
   @Public()
-  @Post('support/contact')
-  async contactSupport(@Body() body: any) {
-    const now = new Date().toISOString();
-    const msg = {
-      id: `msg-${randomUUID().slice(0, 8)}`,
-      name: body.name,
-      email: body.email,
-      phone: body.phone,
-      message: body.message,
-      createdAt: now,
-    };
-    await this.db.query(
-      `INSERT INTO contact_messages (id, name, email, phone, message, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [msg.id, msg.name, msg.email, msg.phone ?? null, msg.message, now],
-    );
-    return msg;
-  }
-
-  @Public()
   @Post('newsletter')
   async subscribeNewsletter(@Body() body: { email: string }) {
     const email = String(body?.email ?? '').trim().toLowerCase();

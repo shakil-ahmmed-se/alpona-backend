@@ -403,9 +403,27 @@ CREATE TABLE IF NOT EXISTS contact_messages (
   name TEXT NOT NULL,
   email TEXT NOT NULL,
   phone TEXT,
+  subject TEXT NOT NULL DEFAULT 'General inquiry',
   message TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  branch_id TEXT REFERENCES outlets(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'NEW',
+  assigned_to TEXT REFERENCES users(id) ON DELETE SET NULL,
+  admin_notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Upgrade contact_messages created before the inbox workflow existed.
+ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS subject TEXT NOT NULL DEFAULT 'General inquiry';
+ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS branch_id TEXT REFERENCES outlets(id) ON DELETE SET NULL;
+ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'NEW';
+ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS assigned_to TEXT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS admin_notes TEXT;
+ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE contact_messages DROP CONSTRAINT IF EXISTS contact_messages_status_check;
+ALTER TABLE contact_messages ADD CONSTRAINT contact_messages_status_check
+  CHECK (status IN ('NEW', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'));
 
 CREATE TABLE IF NOT EXISTS newsletter_subscribers (
   id TEXT PRIMARY KEY,
@@ -454,3 +472,7 @@ CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_payment_attempts_order ON payment_attempts(order_id);
 CREATE INDEX IF NOT EXISTS idx_refunds_order ON refunds(order_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_contact_messages_status ON contact_messages(status);
+CREATE INDEX IF NOT EXISTS idx_contact_messages_branch ON contact_messages(branch_id);
+CREATE INDEX IF NOT EXISTS idx_contact_messages_assigned ON contact_messages(assigned_to);
+CREATE INDEX IF NOT EXISTS idx_contact_messages_created ON contact_messages(created_at DESC);

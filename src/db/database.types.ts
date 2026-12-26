@@ -339,3 +339,38 @@ export interface Refund {
   issuedBy: string;
   createdAt: string;
 }
+
+export const CONTACT_MESSAGE_STATUSES = [
+  'NEW',
+  'IN_PROGRESS',
+  'RESOLVED',
+  'CLOSED',
+] as const;
+
+export type ContactMessageStatus = (typeof CONTACT_MESSAGE_STATUSES)[number];
+
+export interface ContactMessage {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  subject: string;
+  message: string;
+  branchId: string | null;
+  branchNameEn?: string | null;
+  branchNameBn?: string | null;
+  status: ContactMessageStatus;
+  assignedTo: string | null;
+  assignedToName?: string | null;
+  adminNotes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContactMessageSummary {
+  total: number;
+  new: number;
+  inProgress: number;
+  resolved: number;
+  closed: number;
+}

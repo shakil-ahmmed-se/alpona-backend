@@ -424,4 +424,265 @@ describe('Alpona E-Commerce API (e2e)', () => {
     );
     expect(Number(stockAfterSweep.reserved)).toBe(reservedBefore);
   });
+
+  it('contact messages: validates public submissions, persists them, and enforces branch-scoped inbox access', async () => {
+    const server = app.getHttpServer();
+    const login = async (email: string, password: string) => {
+      const res = await request(server)
+        .post('/api/v1/auth/login')
+        .send({ emailOrPhone: email, password })
+        .expect(201);
+      return res.body.accessToken as string;
+    };
+    const adminToken = await login('admin@alpona.com', 'Admin@1234');
+    const managerToken = await login('manager@alpona.com', 'Manager@1234');
+    const salesToken = await login('sales@alpona.com', 'Sales@1234');
+    const customerToken = await login('rahim@example.com', 'Customer@1234');
+
+    const payload = {
+      name: 'Nusrat Rahman',
+      email: 'nusrat@example.com',
+      phone: '01712345678',
+      subject: 'Kurti size exchange',
+      message: 'I would like to exchange a kurti purchased at the Dhanmondi outlet.',
+      branchId: 'out-dhanmondi',
+    };
+
+    // Validation & whitelist enforcement (each attempt uses a fresh client IP
+    // so the submission rate limit does not interfere with the assertions).
+    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.1').send({ ...payload, email: 'not-an-email' }).expect(400);
+    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.2').send({ ...payload, phone: '12345' }).expect(400);
+    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.3').send({ ...payload, name: '' }).expect(400);
+    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.4').send({ ...payload, message: 'short' }).expect(400);
+    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.5').send({ ...payload, branchId: 'out-missing' }).expect(400);
+    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.6').send({ ...payload, isAdmin: true }).expect(400);
+    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.7').send({ ...payload, subject: 'x' }).expect(400);
+
+    const dhanmondi = await request(server)
+      .post('/api/v1/contact-messages')
+      .set('X-Forwarded-For', '10.9.0.11')
+      .send(payload)
+      .expect(201);
+    expect(dhanmondi.body.id).toMatch(/^msg-/);
+    expect(dhanmondi.body.status).toBe('NEW');
+    expect(dhanmondi.body.createdAt).toBeDefined();
+    expect(dhanmondi.body.adminNotes).toBeUndefined();
+    expect(dhanmondi.body.assignedTo).toBeUndefined();
+
+    // Accidental double submission of the same message is rejected, not duplicated.
+    await request(server)
+      .post('/api/v1/contact-messages')
+      .set('X-Forwarded-For', '10.9.0.12')
+      .send(payload)
+      .expect(409);
+
+    const ctg = await request(server)
+      .post('/api/v1/contact-messages')
+      .set('X-Forwarded-For', '10.9.0.13')
+      .send({
+        ...payload,
+        email: 'ctg.buyer@example.com',
+        subject: 'Chattogram pickup',
+        message: 'Can I collect my online order from the Chattogram GEC outlet?',
+        branchId: 'out-ctg',
+      })
+      .expect(201);
+
+    const globalMsg = await request(server)
+      .post('/api/v1/contact-messages')
+      .set('X-Forwarded-For', '10.9.0.14')
+      .send({
+        name: 'Online Buyer',
+        email: 'online.buyer@example.com',
+        phone: '+8801812345678',
+        subject: 'Online order question',
+        message: 'Does the jamdani panjabi have a matching fabric swatch available?',
+      })
+      .expect(201);
+
+    const stored = await db.rows(
+      'SELECT * FROM contact_messages WHERE id = ANY($1::text[])',
+      [[dhanmondi.body.id, ctg.body.id, globalMsg.body.id]],
+    );
+    expect(stored).toHaveLength(3);
+    expect(stored.find((r) => r.id === dhanmondi.body.id).branch_id).toBe('out-dhanmondi');
+    expect(stored.find((r) => r.id === globalMsg.body.id).branch_id).toBeNull();
+
+    // Public users cannot read the inbox.
+    await request(server).get('/api/v1/contact-messages').expect(401);
+    await request(server).get(`/api/v1/contact-messages/${dhanmondi.body.id}`).expect(401);
+    await request(server)
+      .get('/api/v1/contact-messages')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .expect(403);
+    await request(server)
+      .patch(`/api/v1/contact-messages/${dhanmondi.body.id}/status`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ status: 'RESOLVED' })
+      .expect(403);
+
+    // Sales and branch managers only see their own branch.
+    const salesList = await request(server)
+      .get('/api/v1/contact-messages')
+      .set('Authorization', `Bearer ${salesToken}`)
+      .expect(200);
+    expect(salesList.body.total).toBe(1);
+    expect(salesList.body.items[0].id).toBe(dhanmondi.body.id);
+    expect(salesList.body.items[0].branchNameEn).toBe('Dhanmondi Flagship');
+    expect(salesList.body.summary).toEqual({
+      total: 1,
+      new: 1,
+      inProgress: 0,
+      resolved: 0,
+      closed: 0,
+    });
+
+    await request(server)
+      .get(`/api/v1/contact-messages/${ctg.body.id}`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .expect(403);
+    await request(server)
+      .get(`/api/v1/contact-messages/${globalMsg.body.id}`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .expect(403);
+    await request(server)
+      .get('/api/v1/contact-messages?branchId=out-ctg')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .expect(403);
+    await request(server)
+      .get('/api/v1/contact-messages?branchId=UNASSIGNED')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .expect(403);
+    await request(server)
+      .get(`/api/v1/contact-messages/${ctg.body.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+
+    // Admin sees every branch plus unassigned messages, with search/filter/pagination.
+    const adminAll = await request(server)
+      .get('/api/v1/contact-messages')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(adminAll.body.total).toBe(3);
+    expect(adminAll.body.summary.total).toBe(3);
+    expect(adminAll.body.summary.new).toBe(3);
+
+    const adminCtg = await request(server)
+      .get('/api/v1/contact-messages?branchId=out-ctg')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(adminCtg.body.total).toBe(1);
+    expect(adminCtg.body.items[0].id).toBe(ctg.body.id);
+
+    const adminUnassigned = await request(server)
+      .get('/api/v1/contact-messages?branchId=UNASSIGNED')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(adminUnassigned.body.total).toBe(1);
+    expect(adminUnassigned.body.items[0].branchId).toBeNull();
+
+    const adminSearch = await request(server)
+      .get('/api/v1/contact-messages?query=chattogram')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(adminSearch.body.total).toBe(1);
+
+    const adminPage = await request(server)
+      .get('/api/v1/contact-messages?page=1&pageSize=2')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(adminPage.body.items).toHaveLength(2);
+    expect(adminPage.body.totalPages).toBe(2);
+    expect(adminPage.body.page).toBe(1);
+
+    await request(server)
+      .get('/api/v1/contact-messages?from=not-a-date')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(400);
+    await request(server)
+      .get('/api/v1/contact-messages?status=UNKNOWN')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(400);
+
+    // Status updates, internal notes and assignment.
+    const inProgress = await request(server)
+      .patch(`/api/v1/contact-messages/${dhanmondi.body.id}/status`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .send({ status: 'IN_PROGRESS' })
+      .expect(200);
+    expect(inProgress.body.status).toBe('IN_PROGRESS');
+    expect(inProgress.body.updatedAt).toBeDefined();
+
+    await request(server)
+      .patch(`/api/v1/contact-messages/${dhanmondi.body.id}/status`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .send({ status: 'NOT_A_STATUS' })
+      .expect(400);
+
+    const notes = await request(server)
+      .patch(`/api/v1/contact-messages/${dhanmondi.body.id}/notes`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .send({ adminNotes: 'Called customer; exchange approved for Saturday.' })
+      .expect(200);
+    expect(notes.body.adminNotes).toBe('Called customer; exchange approved for Saturday.');
+
+    // Sales cannot assign; managers can assign within their branch scope.
+    await request(server)
+      .patch(`/api/v1/contact-messages/${dhanmondi.body.id}/assign`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .send({ assignedTo: 'usr-sales' })
+      .expect(403);
+
+    const assigned = await request(server)
+      .patch(`/api/v1/contact-messages/${dhanmondi.body.id}/assign`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ assignedTo: 'usr-sales' })
+      .expect(200);
+    expect(assigned.body.assignedTo).toBe('usr-sales');
+    expect(assigned.body.assignedToName).toBe('Sales Associate');
+
+    // Assigning to staff outside the message's branch is rejected.
+    await request(server)
+      .patch(`/api/v1/contact-messages/${ctg.body.id}/assign`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ assignedTo: 'usr-manager' })
+      .expect(400);
+    await request(server)
+      .patch(`/api/v1/contact-messages/${ctg.body.id}/assign`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ assignedTo: 'usr-customer' })
+      .expect(400);
+    await request(server)
+      .patch(`/api/v1/contact-messages/${dhanmondi.body.id}/assign`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ assignedTo: null })
+      .expect(200);
+
+    // An admin can route a global (unbranched) message to a branch manager;
+    // the assignee can then work it, while other branches still cannot see it.
+    const routed = await request(server)
+      .patch(`/api/v1/contact-messages/${globalMsg.body.id}/assign`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ assignedTo: 'usr-manager' })
+      .expect(200);
+    expect(routed.body.assignedTo).toBe('usr-manager');
+    const managerList = await request(server)
+      .get('/api/v1/contact-messages')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .expect(200);
+    expect(managerList.body.total).toBe(2);
+    await request(server)
+      .get(`/api/v1/contact-messages/${globalMsg.body.id}`)
+      .set('Authorization', `Bearer ${salesToken}`)
+      .expect(403);
+
+    // The stored admin notes never leak through the public submission response.
+    const auditRows = await db.rows(
+      "SELECT action FROM audit_logs WHERE resource = 'contact_message' AND resource_id = $1",
+      [dhanmondi.body.id],
+    );
+    expect(auditRows.map((r) => r.action)).toEqual(
+      expect.arrayContaining(['contact:status', 'contact:notes', 'contact:assign']),
+    );
+  });
 });
