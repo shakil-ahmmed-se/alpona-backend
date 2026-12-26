@@ -8,6 +8,7 @@ import {
 import { randomUUID } from 'crypto';
 import { normalizeBdPhone } from '../../common/utils/phone.util';
 import { DatabaseService, type Executor } from '../../db/database.service';
+import { EventsService } from '../events/events.service';
 import {
   CONTACT_MESSAGE_STATUSES,
   type ContactMessageStatus,
@@ -68,7 +69,10 @@ function cleanMessage(value: string): string {
 
 @Injectable()
 export class ContactService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly events: EventsService,
+  ) {}
 
   /**
    * Public customer submission. Saves the message in Postgres and returns only
@@ -128,6 +132,11 @@ export class ContactService {
         'This message was already submitted a moment ago. Please wait a few minutes before sending it again.',
       );
     }
+
+    this.events.emit('contact:created', {
+      id: result.row.id as string,
+      branchId,
+    });
 
     return {
       id: result.row.id as string,

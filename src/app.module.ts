@@ -12,6 +12,7 @@ import { CartModule } from './modules/cart/cart.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { ContactModule } from './modules/contact/contact.module';
 import { CustomersModule } from './modules/customers/customers.module';
+import { EventsModule } from './modules/events/events.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { MarketingModule } from './modules/marketing/marketing.module';
 import { OrdersModule } from './modules/orders/orders.module';
@@ -21,6 +22,7 @@ import { WishlistModule } from './modules/wishlist/wishlist.module';
 @Module({
   imports: [
     DatabaseModule,
+    EventsModule,
     AuthModule,
     CatalogModule,
     ContactModule,
