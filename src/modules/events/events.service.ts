@@ -43,12 +43,8 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async releaseExpiredReservations() {
-    try {
-      await this.db.query(
-        `DELETE FROM stock_reservations WHERE expires_at < EXTRACT(EPOCH FROM NOW()) * 1000`,
-      );
-    } catch {
-      // Ignore transient DB errors during background cleanup
-    }
+    // OrdersService owns the transactional reservation-expiry workflow. Keep
+    // this process alive without deleting reservations outside that workflow.
+    this.emit('inventory:updated', { maintenance: 'reservation-sweep' });
   }
 }

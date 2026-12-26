@@ -2,12 +2,16 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Get,
   NotFoundException,
   Param,
   Post,
+  Query,
+  Res,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import type { Response } from 'express';
 import { DatabaseService, Executor } from '../../db/database.service';
 import {
   Order,
@@ -24,6 +28,7 @@ import {
 } from '../../db/mappers';
 import { insertReturning } from '../../db/sql.util';
 import { Public } from '../auth/auth.guard';
+import { SslCommerzService } from './sslcommerz.service';
 import {
   InitiatePaymentDto,
   RetryPaymentDto,
@@ -41,7 +46,7 @@ const ALLOWED_PAYMENT_METHODS: PaymentMethod[] = ['BKASH', 'SSLCOMMERZ', 'COD'];
 
 @Controller()
 export class PaymentsController {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: DatabaseService, private readonly sslCommerz: SslCommerzService) {}
 
   private async withItems(order: Order, executor: Executor = this.db.pool) {
     const rows = await this.db.rows(
@@ -86,6 +91,18 @@ export class PaymentsController {
       throw new BadRequestException('No initiated payment attempt found');
     }
     const attempt = mapPaymentAttempt(attemptRow);
+    if (attempt.method === 'SSLCOMMERZ') {
+      const orderItems = await this.db.rows<{ product_name_en: string }>('SELECT product_name_en FROM order_items WHERE order_id = $1 ORDER BY id', [order.id]);
+      const address = (order.shippingAddress ?? {}) as Record<string, string>;
+      const gateway = await this.sslCommerz.initiate({
+        tranId: attempt.id, amount: order.grandTotalPoisha / 100, currency: 'BDT',
+        productName: orderItems.map((item) => item.product_name_en).join(', ').slice(0, 255) || 'Alpona fashion order',
+        customerName: address.name || 'Alpona Customer', customerPhone: address.phone || '01711111111',
+        customerAddress: address?.streetAddress || 'Bangladesh', customerCity: address?.district || 'Dhaka',
+      });
+      await this.db.query(`UPDATE payment_attempts SET status = 'PENDING_GATEWAY', gateway_payment_id = $1, raw_response = $2::jsonb, updated_at = $3 WHERE id = $4`, [gateway.sessionKey || attempt.id, JSON.stringify(gateway), new Date().toISOString(), attempt.id]);
+      return { paymentAttemptId: attempt.id, gatewayPaymentId: gateway.sessionKey || attempt.id, redirectUrl: gateway.gatewayUrl };
+    }
     const gatewayPaymentId =
       attempt.gatewayPaymentId ?? `GW-${randomUUID().slice(0, 8).toUpperCase()}`;
     await this.db.query(
@@ -482,10 +499,80 @@ export class PaymentsController {
 
   @Public()
   @Post('webhooks/sslcommerz')
-  sslcommerzWebhook(@Body() body: any) {
-    // TODO(phase-1): validate val_id via SSLCommerz validation API and verify
-    // the IPN hash before mutating payment state.
-    return { received: true, provider: 'sslcommerz', val_id: body?.val_id };
+  async sslcommerzWebhook(@Body() body: any) {
+    const valId = String(body?.val_id || '').trim();
+    if (!valId) throw new BadRequestException('val_id is required');
+    const validated = await this.sslCommerz.validate(valId);
+    if (validated.status !== 'VALID' && validated.status !== 'VALIDATED') throw new BadRequestException('SSLCommerz transaction is not valid');
+    const attemptId = String(validated.tran_id || '').trim();
+    const row = await this.db.one('SELECT * FROM payment_attempts WHERE id = $1', [attemptId]);
+    if (!row) throw new NotFoundException('Payment attempt not found');
+    const order = await this.db.one('SELECT * FROM orders WHERE id = $1', [row.order_id]);
+    if (!order) throw new NotFoundException('Order not found');
+    const amountPoisha = Math.round(Number(validated.amount) * 100);
+    if (amountPoisha !== Number(order.grand_total_poisha) || String(validated.currency || '').toUpperCase() !== 'BDT') throw new BadRequestException('SSLCommerz amount or currency mismatch');
+    await this.db.query('UPDATE payment_attempts SET raw_response = $1::jsonb, updated_at = $2 WHERE id = $3', [JSON.stringify(validated), new Date().toISOString(), attemptId]);
+    return this.verify({ paymentAttemptId: attemptId, orderId: row.order_id, trxId: String(validated.bank_tran_id || validated.val_id), amountPoisha, outcome: 'success' });
+  }
+
+  @Public()
+  @Get('sslcommerz/success')
+  @Post('sslcommerz/success')
+  async sslSuccess(@Body() body: any, @Query() query: any, @Res() response: Response) { return this.sslCommerzRedirect({ ...query, ...body }, 'success', response); }
+
+  @Public()
+  @Get('sslcommerz/fail')
+  @Post('sslcommerz/fail')
+  async sslFail(@Body() body: any, @Query() query: any, @Res() response: Response) { return this.sslCommerzRedirect({ ...query, ...body }, 'fail', response); }
+
+  @Public()
+  @Get('sslcommerz/cancel')
+  @Post('sslcommerz/cancel')
+  async sslCancel(@Body() body: any, @Query() query: any, @Res() response: Response) { return this.sslCommerzRedirect({ ...query, ...body }, 'cancel', response); }
+
+  private async sslCommerzRedirect(body: any, outcome: 'success' | 'fail' | 'cancel', response: Response) {
+    const frontend = (process.env.FRONTEND_URL || process.env.FRONTEND_ORIGIN || 'http://localhost:3001').split(',')[0].replace(/\/$/, '');
+    if (outcome !== 'success') return response.redirect(`${frontend}/checkout?payment=${outcome}`);
+    const valId = String(body?.val_id || '').trim();
+    if (!valId) return response.redirect(`${frontend}/checkout?payment=pending`);
+    const result = await this.sslcommerzWebhook(body);
+    return response.redirect(`${frontend}/checkout?payment=success&orderId=${encodeURIComponent(String(result.orderId || ''))}`);
+  }
+
+  @Public()
+  @Post('payments/sslcommerz/success')
+  sslcommerzSuccessPost(@Body() body: any, @Res() response: any) {
+    return this.sslCommerzRedirect(body, 'success', response);
+  }
+
+  @Public()
+  @Get('payments/sslcommerz/success')
+  sslcommerzSuccessGet(@Query() query: any, @Res() response: any) {
+    return this.sslCommerzRedirect(query, 'success', response);
+  }
+
+  @Public()
+  @Post('payments/sslcommerz/fail')
+  sslcommerzFailPost(@Body() body: any, @Res() response: any) {
+    return this.sslCommerzRedirect(body, 'fail', response);
+  }
+
+  @Public()
+  @Get('payments/sslcommerz/fail')
+  sslcommerzFailGet(@Query() query: any, @Res() response: any) {
+    return this.sslCommerzRedirect(query, 'fail', response);
+  }
+
+  @Public()
+  @Post('payments/sslcommerz/cancel')
+  sslcommerzCancelPost(@Body() body: any, @Res() response: any) {
+    return this.sslCommerzRedirect(body, 'cancel', response);
+  }
+
+  @Public()
+  @Get('payments/sslcommerz/cancel')
+  sslcommerzCancelGet(@Query() query: any, @Res() response: any) {
+    return this.sslCommerzRedirect(query, 'cancel', response);
   }
 
   @Public()

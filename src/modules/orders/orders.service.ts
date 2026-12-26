@@ -884,6 +884,12 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     return this.withItems(await this.getOrder(actor, id));
   }
 
+  async getPaidOrderForPaymentResult(id: string) {
+    const row = await this.db.one('SELECT * FROM orders WHERE id = $1 AND payment_status = \'PAID\'', [id]);
+    if (!row) throw new NotFoundException('Paid order not found');
+    return this.withItems(mapOrder(row));
+  }
+
   async getOrderBundle(actor: AuthContext, id: string) {
     return this.buildBundle(await this.getOrder(actor, id));
   }

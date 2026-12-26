@@ -72,6 +72,12 @@ export class OrdersController {
     return this.ordersService.getOrderWithItems(user, id);
   }
 
+  @Public()
+  @Get('orders/:id/payment-result')
+  getPaidPaymentResult(@Param('id') id: string) {
+    return this.ordersService.getPaidOrderForPaymentResult(id);
+  }
+
   @Get('orders/:id/bundle')
   getOrderBundle(@CurrentUser() user: AuthContext, @Param('id') id: string) {
     return this.ordersService.getOrderBundle(user, id);
