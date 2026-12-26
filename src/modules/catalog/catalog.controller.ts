@@ -38,6 +38,17 @@ type CatalogSnapshot = {
   inventory: InventoryRecord[];
 };
 
+/**
+ * Storefront collection groups. `GET /products?category=women|men|kids`
+ * expands to every category that belongs to the group so header navigation
+ * and homepage edits work against the seeded catalog without extra requests.
+ */
+const CATEGORY_GROUPS: Record<string, string[]> = {
+  women: ['kurti', 'saree', 'salwar-kamiz', 'shawl', 'jute-bag', 'jamdani'],
+  men: ['panjabi', 'shirt', 'fatua'],
+  kids: ['kids-wear'],
+};
+
 @Controller()
 export class CatalogController {
   constructor(private readonly db: DatabaseService) {}
@@ -272,10 +283,47 @@ export class CatalogController {
     let items = snap.products.filter((p) => p.isActive);
 
     if (category) {
-      const cat = snap.categories.find(
-        (c) => c.id === category || c.slug === category,
-      );
-      items = items.filter((p) => p.categoryId === (cat?.id ?? category));
+      const requested = category.trim().toLowerCase();
+      const groupSlugs = CATEGORY_GROUPS[requested];
+      if (groupSlugs) {
+        const groupCategoryIds = new Set<string>();
+        for (const c of snap.categories) {
+          if (groupSlugs.includes(c.slug) || groupSlugs.includes(c.id)) {
+            groupCategoryIds.add(c.id);
+          }
+        }
+        let added = true;
+        while (added) {
+          added = false;
+          for (const c of snap.categories) {
+            if (c.parentId && groupCategoryIds.has(c.parentId) && !groupCategoryIds.has(c.id)) {
+              groupCategoryIds.add(c.id);
+              added = true;
+            }
+          }
+        }
+        items = items.filter((p) => groupCategoryIds.has(p.categoryId));
+      } else {
+        const cat = snap.categories.find(
+          (c) => c.id === category || c.slug === requested,
+        );
+        if (cat) {
+          const familyIds = new Set<string>([cat.id]);
+          let added = true;
+          while (added) {
+            added = false;
+            for (const c of snap.categories) {
+              if (c.parentId && familyIds.has(c.parentId) && !familyIds.has(c.id)) {
+                familyIds.add(c.id);
+                added = true;
+              }
+            }
+          }
+          items = items.filter((p) => familyIds.has(p.categoryId));
+        } else {
+          items = items.filter((p) => p.categoryId === category);
+        }
+      }
     }
 
     if (q) {
@@ -364,6 +412,14 @@ export class CatalogController {
           (b.salePricePoisha ?? b.basePricePoisha) -
           (a.salePricePoisha ?? a.basePricePoisha),
       );
+    } else if (sort === 'newest') {
+      enriched.sort(
+        (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id),
+      );
+    } else if (sort === 'popular') {
+      const rank = (p: { tags?: string[] }) =>
+        (p.tags?.includes('bestseller') ? 2 : 0) + (p.tags?.includes('festive') ? 1 : 0);
+      enriched.sort((a, b) => rank(b) - rank(a));
     }
 
     const pageNum = Math.max(1, Number(page) || 1);

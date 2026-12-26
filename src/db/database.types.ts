@@ -57,6 +57,8 @@ export interface Category {
   slug: string;
   nameEn: string;
   nameBn: string;
+  /** Parent category id for sub-categories (null/undefined for top-level categories). */
+  parentId?: string;
   isActive: boolean;
 }
 
