@@ -4,6 +4,7 @@ import {
   ContactMessage,
   ContactMessageStatus,
   Coupon,
+  Campaign,
   Customer,
   CustomerAddress,
   DeliveryZone,
@@ -360,6 +361,28 @@ export function mapFlashSale(r: Row): FlashSale {
     endsAt: toIso(r.ends_at),
     productIds: jsonArray<string>(r.product_ids),
     isActive: Boolean(r.is_active),
+  };
+}
+
+export function mapCampaign(r: Row): Campaign {
+  return {
+    id: r.id,
+    nameEn: r.name_en,
+    nameBn: r.name_bn,
+    descriptionEn: r.description_en ?? null,
+    descriptionBn: r.description_bn ?? null,
+    imageUrl: r.image_url ?? '',
+    ctaText: r.cta_text ?? 'Shop Now',
+    ctaUrl: r.cta_url ?? '/',
+    startDate: toIso(r.start_date),
+    endDate: toIso(r.end_date),
+    displayPriority: num(r.display_priority),
+    displayFrequency: r.display_frequency ?? 'every_visit',
+    autoplayEnabled: Boolean(r.autoplay_enabled),
+    autoplayInterval: num(r.autoplay_interval),
+    status: r.status ?? 'draft',
+    createdAt: toIso(r.created_at),
+    updatedAt: toIso(r.updated_at),
   };
 }
 

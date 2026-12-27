@@ -46,6 +46,7 @@ const ALL_TABLES = [
   'order_items',
   'orders',
   'flash_sales',
+  'promotional_campaigns',
   'coupons',
   'loyalty_ledger',
   'addresses',

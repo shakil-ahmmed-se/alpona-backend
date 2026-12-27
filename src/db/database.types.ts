@@ -289,6 +289,26 @@ export interface FlashSale {
   isActive: boolean;
 }
 
+export interface Campaign {
+  id: string;
+  nameEn: string;
+  nameBn: string;
+  descriptionEn?: string | null;
+  descriptionBn?: string | null;
+  imageUrl: string;
+  ctaText: string;
+  ctaUrl: string;
+  startDate: string;
+  endDate: string;
+  displayPriority: number;
+  displayFrequency: 'every_visit' | 'once_per_session' | 'once_per_day';
+  autoplayEnabled: boolean;
+  autoplayInterval: number;
+  status: 'draft' | 'published' | 'inactive';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Review {
   id: string;
   productId: string;

@@ -14,6 +14,7 @@ import {
 import { randomUUID } from 'crypto';
 import { DatabaseService } from '../../db/database.service';
 import {
+  mapCampaign,
   mapCoupon,
   mapFlashSale,
   mapReturnRequest,
@@ -21,6 +22,7 @@ import {
 } from '../../db/mappers';
 import { CurrentUser, Public, RequirePermission } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/auth.types';
+import type { Campaign } from '../../db/database.types';
 
 @Controller()
 export class MarketingController {
@@ -233,6 +235,193 @@ export class MarketingController {
   async deleteFlashSale(@Param('id') id: string) {
     const row = await this.db.one('DELETE FROM flash_sales WHERE id = $1 RETURNING id', [id]);
     if (!row) throw new NotFoundException('Flash sale not found');
+    return { deleted: true };
+  }
+
+  /* ================= Promotional Campaigns ================= */
+
+  @RequirePermission('coupons:write')
+  @Get('campaigns/admin')
+  async listAdminCampaigns() {
+    const rows = await this.db.rows(
+      'SELECT * FROM promotional_campaigns ORDER BY display_priority DESC, created_at DESC',
+    );
+    return rows.map(mapCampaign);
+  }
+
+  @Public()
+  @Get('storefront/campaigns/active')
+  async listActiveStorefrontCampaigns() {
+    const now = new Date().toISOString();
+    const rows = await this.db.rows(
+      `SELECT * FROM promotional_campaigns
+       WHERE status = 'published'
+         AND start_date <= $1
+         AND end_date >= $1
+       ORDER BY display_priority DESC, created_at DESC`,
+      [now],
+    );
+    return rows.map(mapCampaign);
+  }
+
+  @RequirePermission('coupons:write')
+  @Get('campaigns/:id')
+  async getCampaign(@Param('id') id: string) {
+    const row = await this.db.one('SELECT * FROM promotional_campaigns WHERE id = $1', [id]);
+    if (!row) throw new NotFoundException('Campaign not found');
+    return mapCampaign(row);
+  }
+
+  @RequirePermission('coupons:write')
+  @Post('campaigns')
+  async createCampaign(@Body() body: any) {
+    const nameEn = String(body?.nameEn ?? body?.name ?? '').trim();
+    const nameBn = String(body?.nameBn ?? nameEn).trim();
+    if (!nameEn) {
+      throw new BadRequestException('Campaign name is required');
+    }
+    const imageUrl = String(body?.imageUrl ?? '').trim();
+    if (!imageUrl) {
+      throw new BadRequestException('Campaign banner image is required');
+    }
+    const startDate = body?.startDate ? new Date(body.startDate) : new Date();
+    const endDate = body?.endDate ? new Date(body.endDate) : null;
+    if (Number.isNaN(startDate.getTime())) {
+      throw new BadRequestException('Invalid start date');
+    }
+    if (!endDate || Number.isNaN(endDate.getTime())) {
+      throw new BadRequestException('Invalid end date');
+    }
+    if (endDate <= startDate) {
+      throw new BadRequestException('End date must be after start date');
+    }
+    const status = body?.status === 'published' ? 'published' : body?.status === 'inactive' ? 'inactive' : 'draft';
+    const frequency = body?.displayFrequency === 'once_per_session' || body?.displayFrequency === 'once_per_day'
+      ? body.displayFrequency
+      : 'every_visit';
+    const priority = Number.isFinite(Number(body?.displayPriority)) ? Number(body.displayPriority) : 0;
+    const autoplayEnabled = body?.autoplayEnabled !== false;
+    const autoplayInterval = Number.isFinite(Number(body?.autoplayInterval)) && Number(body.autoplayInterval) > 0
+      ? Number(body.autoplayInterval)
+      : 5000;
+
+    const row = await this.db.one(
+      `INSERT INTO promotional_campaigns
+         (id, name_en, name_bn, description_en, description_bn, image_url, cta_text, cta_url,
+          start_date, end_date, display_priority, display_frequency, autoplay_enabled, autoplay_interval, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+       RETURNING *`,
+      [
+        `cmp-${randomUUID().slice(0, 8)}`,
+        nameEn,
+        nameBn,
+        String(body?.descriptionEn ?? ''),
+        String(body?.descriptionBn ?? ''),
+        imageUrl,
+        String(body?.ctaText ?? 'Shop Now'),
+        String(body?.ctaUrl ?? '/'),
+        startDate.toISOString(),
+        endDate.toISOString(),
+        priority,
+        frequency,
+        autoplayEnabled,
+        autoplayInterval,
+        status,
+      ],
+    );
+    return mapCampaign(row!);
+  }
+
+  @RequirePermission('coupons:write')
+  @Patch('campaigns/:id')
+  async updateCampaign(@Param('id') id: string, @Body() body: any) {
+    const row = await this.db.one('SELECT * FROM promotional_campaigns WHERE id = $1', [id]);
+    if (!row) throw new NotFoundException('Campaign not found');
+
+    const sets: string[] = [];
+    const params: any[] = [];
+    let i = 1;
+
+    const maybeString = (key: string, col: string) => {
+      if (typeof body?.[key] === 'string') {
+        sets.push(`${col} = $${i++}`);
+        params.push(body[key].trim());
+      }
+    };
+    const maybeNumber = (key: string, col: string) => {
+      if (body?.[key] !== undefined && body?.[key] !== null && Number.isFinite(Number(body[key]))) {
+        sets.push(`${col} = $${i++}`);
+        params.push(Number(body[key]));
+      }
+    };
+    const maybeBoolean = (key: string, col: string) => {
+      if (typeof body?.[key] === 'boolean') {
+        sets.push(`${col} = $${i++}`);
+        params.push(body[key]);
+      }
+    };
+
+    maybeString('nameEn', 'name_en');
+    maybeString('nameBn', 'name_bn');
+    maybeString('descriptionEn', 'description_en');
+    maybeString('descriptionBn', 'description_bn');
+    maybeString('imageUrl', 'image_url');
+    maybeString('ctaText', 'cta_text');
+    maybeString('ctaUrl', 'cta_url');
+    if (body?.startDate) {
+      const d = new Date(body.startDate);
+      if (Number.isNaN(d.getTime())) throw new BadRequestException('Invalid start date');
+      sets.push(`start_date = $${i++}`);
+      params.push(d.toISOString());
+    }
+    if (body?.endDate) {
+      const d = new Date(body.endDate);
+      if (Number.isNaN(d.getTime())) throw new BadRequestException('Invalid end date');
+      sets.push(`end_date = $${i++}`);
+      params.push(d.toISOString());
+    }
+    maybeNumber('displayPriority', 'display_priority');
+    maybeNumber('autoplayInterval', 'autoplay_interval');
+    maybeBoolean('autoplayEnabled', 'autoplay_enabled');
+    if (body?.status === 'draft' || body?.status === 'published' || body?.status === 'inactive') {
+      sets.push(`status = $${i++}`);
+      params.push(body.status);
+    }
+    if (body?.displayFrequency === 'every_visit' || body?.displayFrequency === 'once_per_session' || body?.displayFrequency === 'once_per_day') {
+      sets.push(`display_frequency = $${i++}`);
+      params.push(body.displayFrequency);
+    }
+    sets.push(`updated_at = NOW()`);
+
+    if (sets.length <= 1) throw new BadRequestException('Nothing to update');
+
+    params.push(id);
+    const updated = await this.db.one(
+      `UPDATE promotional_campaigns SET ${sets.join(', ')} WHERE id = $${i} RETURNING *`,
+      params,
+    );
+    return mapCampaign(updated);
+  }
+
+  @RequirePermission('coupons:write')
+  @Patch('campaigns/:id/status')
+  async setCampaignStatus(@Param('id') id: string, @Body() body: { status: string }) {
+    if (body?.status !== 'draft' && body?.status !== 'published' && body?.status !== 'inactive') {
+      throw new BadRequestException('Invalid status');
+    }
+    const row = await this.db.one(
+      'UPDATE promotional_campaigns SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+      [body.status, id],
+    );
+    if (!row) throw new NotFoundException('Campaign not found');
+    return mapCampaign(row);
+  }
+
+  @RequirePermission('coupons:write')
+  @Delete('campaigns/:id')
+  async deleteCampaign(@Param('id') id: string) {
+    const row = await this.db.one('DELETE FROM promotional_campaigns WHERE id = $1 RETURNING id', [id]);
+    if (!row) throw new NotFoundException('Campaign not found');
     return { deleted: true };
   }
 

@@ -235,6 +235,28 @@ CREATE TABLE IF NOT EXISTS flash_sales (
   is_active BOOLEAN NOT NULL DEFAULT TRUE
 );
 
+CREATE TABLE IF NOT EXISTS promotional_campaigns (
+  id TEXT PRIMARY KEY,
+  name_en TEXT NOT NULL,
+  name_bn TEXT NOT NULL,
+  description_en TEXT,
+  description_bn TEXT,
+  image_url TEXT NOT NULL DEFAULT '',
+  cta_text TEXT NOT NULL DEFAULT 'Shop Now',
+  cta_url TEXT NOT NULL DEFAULT '/',
+  start_date TIMESTAMPTZ NOT NULL,
+  end_date TIMESTAMPTZ NOT NULL,
+  display_priority INTEGER NOT NULL DEFAULT 0,
+  display_frequency TEXT NOT NULL DEFAULT 'every_visit'
+    CHECK (display_frequency IN ('every_visit','once_per_session','once_per_day')),
+  autoplay_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  autoplay_interval INTEGER NOT NULL DEFAULT 5000,
+  status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (status IN ('draft','published','inactive')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY,
   order_number TEXT UNIQUE NOT NULL,
