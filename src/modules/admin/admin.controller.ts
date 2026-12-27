@@ -32,6 +32,14 @@ const PUBLIC_SETTING_KEYS = [
   'codEnabled',
   'codFailBlockThreshold',
   'maxQtyPerVariantPerOrder',
+  'supportPhone',
+  'supportEmail',
+  'whatsappNumber',
+  'messengerUsername',
+  'storeHours',
+  'maintenanceMessage',
+  'loginMethods',
+  'paymentMethods',
 ] as const;
 
 /** Keys that admins may change via PATCH /settings. */
@@ -47,6 +55,14 @@ const EDITABLE_SETTING_KEYS = new Set([
   'mockLatencyMsMin',
   'mockLatencyMsMax',
   'failureInjectionRate',
+  'supportPhone',
+  'supportEmail',
+  'whatsappNumber',
+  'messengerUsername',
+  'storeHours',
+  'maintenanceMessage',
+  'loginMethods',
+  'paymentMethods',
 ]);
 
 const VALID_ROLES: UserRole[] = ['customer', 'sales', 'manager', 'admin'];
@@ -95,6 +111,12 @@ export class AdminController {
     const normalized = normalizeSettings(await this.db.getSettings());
     await this.db.saveSettings(normalized);
     return normalized;
+  }
+
+  @RequirePermission('settings:payments:manage')
+  @Get('admin/settings')
+  getAdminSettings() {
+    return this.getSettings();
   }
 
   @RequirePermission('settings:payments:manage')

@@ -242,9 +242,40 @@ export class CatalogController {
   @Get('categories')
   async listCategories() {
     const rows = await this.db.rows(
-      'SELECT * FROM categories WHERE is_active = TRUE ORDER BY name_en',
+      'SELECT * FROM categories WHERE is_active = TRUE ORDER BY display_order ASC, name_en ASC',
     );
     return rows.map(mapCategory);
+  }
+
+  @RequirePermission('catalog:update')
+  @Post('admin/categories')
+  async createCategory(@Body() body: { slug: string; nameEn: string; nameBn?: string; parentId?: string | null; displayOrder?: number }) {
+    if (!body?.slug || !body?.nameEn) {
+      throw new BadRequestException('slug and nameEn are required');
+    }
+    const id = `cat-${randomUUID().slice(0, 8)}`;
+    const row = await this.db.one(
+      `INSERT INTO categories (id, slug, name_en, name_bn, parent_id, display_order, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, TRUE)
+       RETURNING *`,
+      [id, body.slug.trim(), body.nameEn.trim(), body.nameBn ?? body.nameEn.trim(), body.parentId ?? null, body.displayOrder ?? 0],
+    );
+    return mapCategory(row);
+  }
+
+  @RequirePermission('catalog:update')
+  @Patch('admin/categories/reorder')
+  async reorderCategories(@Body() body: { items: Array<{ id: string; displayOrder: number }> }) {
+    if (!Array.isArray(body?.items)) {
+      throw new BadRequestException('items array is required');
+    }
+    for (const item of body.items) {
+      await this.db.query(
+        'UPDATE categories SET display_order = $2 WHERE id = $1',
+        [item.id, item.displayOrder],
+      );
+    }
+    return { updated: body.items.length };
   }
 
   @Public()

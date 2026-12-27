@@ -179,11 +179,20 @@ export class MarketingController {
     if (endsAt <= startsAt) {
       throw new BadRequestException('End must be after start');
     }
+    const titleBn = String(body?.titleBn ?? title).trim();
     const row = await this.db.one(
-      `INSERT INTO flash_sales (id, title, discount_percent, starts_at, ends_at, is_active)
-       VALUES ($1, $2, $3, $4, $5, TRUE)
+      `INSERT INTO flash_sales (id, title_en, title_bn, discount_percent, product_ids, starts_at, ends_at, is_active)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, TRUE)
        RETURNING *`,
-      [`fs-${randomUUID().slice(0, 8)}`, title, Math.round(discountPercent), startsAt.toISOString(), endsAt.toISOString()],
+      [
+        `fs-${randomUUID().slice(0, 8)}`,
+        title,
+        titleBn,
+        Math.round(discountPercent),
+        '[]',
+        startsAt.toISOString(),
+        endsAt.toISOString(),
+      ],
     );
     return mapFlashSale(row!);
   }
@@ -199,8 +208,9 @@ export class MarketingController {
       params.push(body.isActive);
     }
     if (typeof body?.title === 'string') {
-      sets.push(`title = $${i++}`);
-      params.push(body.title.trim());
+      const trimmed = body.title.trim();
+      sets.push(`title_en = $${i++}`, `title_bn = $${i++}`);
+      params.push(trimmed, trimmed);
     }
     if (body?.endsAt) {
       const d = new Date(body.endsAt);
@@ -312,6 +322,48 @@ export class MarketingController {
             'SELECT * FROM return_requests ORDER BY created_at DESC',
           );
     return rows.map(mapReturnRequest);
+  }
+
+  @RequirePermission('order:update:status')
+  @Patch('returns/:id/status')
+  async updateReturnStatus(
+    @CurrentUser() user: AuthContext,
+    @Param('id') id: string,
+    @Body() body: { status: string; adminNotes?: string },
+  ) {
+    const allowed = new Set([
+      'REQUESTED',
+      'UNDER_REVIEW',
+      'APPROVED',
+      'REJECTED',
+      'PICKUP_SCHEDULED',
+      'RECEIVED',
+      'REFUND_PENDING',
+      'REFUNDED',
+      'EXCHANGE_PENDING',
+      'EXCHANGED',
+      'CANCELLED',
+    ]);
+    const status = String(body?.status ?? '').trim().toUpperCase();
+    if (!allowed.has(status)) {
+      throw new BadRequestException('Invalid return status');
+    }
+    const row = await this.db.one(
+      `UPDATE return_requests
+       SET status = $2,
+           admin_notes = COALESCE($3, admin_notes),
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [id, status, body?.adminNotes ?? null],
+    );
+    if (!row) throw new NotFoundException('Return request not found');
+    await this.db.query(
+      `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)
+       VALUES ($1, $2, $3, 'RETURN_STATUS_UPDATE', 'return_request', $4, $5::jsonb)`,
+      [`aud-${randomUUID()}`, user.userId, user.role, id, JSON.stringify({ status })],
+    );
+    return mapReturnRequest(row);
   }
 
   @Public()

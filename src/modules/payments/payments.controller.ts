@@ -597,6 +597,44 @@ export class PaymentsController {
     return this.sslCommerzRedirect(query, 'cancel', response);
   }
 
+  @RequirePermission('settings:payments:manage')
+  @Get('admin/payments')
+  async listAdminPayments(
+    @Query('status') status?: string,
+    @Query('provider') provider?: string,
+    @Query('page') pageRaw?: string,
+    @Query('pageSize') pageSizeRaw?: string,
+  ) {
+    const page = Math.max(1, Number(pageRaw) || 1);
+    const pageSize = Math.min(100, Math.max(1, Number(pageSizeRaw) || 20));
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (status && status !== 'ALL') {
+      params.push(status);
+      conditions.push(`status = $${params.length}`);
+    }
+    if (provider && provider !== 'ALL') {
+      params.push(provider);
+      conditions.push(`provider = $${params.length}`);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const offset = (page - 1) * pageSize;
+    const rows = await this.db.rows(
+      `SELECT * FROM payment_attempts ${where} ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, pageSize, offset],
+    );
+    const countRow = await this.db.one<{ total: number }>(
+      `SELECT COUNT(*)::int AS total FROM payment_attempts ${where}`,
+      params,
+    );
+    return {
+      items: rows.map(mapPaymentAttempt),
+      total: countRow?.total ?? 0,
+      page,
+      pageSize,
+    };
+  }
+
   @Public()
   @Post('webhooks/courier/:partner')
   courierWebhook(@Param('partner') partner: string, @Body() body: any) {

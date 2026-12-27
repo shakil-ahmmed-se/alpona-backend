@@ -490,3 +490,103 @@ CREATE INDEX IF NOT EXISTS idx_contact_messages_status ON contact_messages(statu
 CREATE INDEX IF NOT EXISTS idx_contact_messages_branch ON contact_messages(branch_id);
 CREATE INDEX IF NOT EXISTS idx_contact_messages_assigned ON contact_messages(assigned_to);
 CREATE INDEX IF NOT EXISTS idx_contact_messages_created ON contact_messages(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS cms_sections (
+  id TEXT PRIMARY KEY,
+  section_type TEXT NOT NULL,
+  title_en TEXT NOT NULL DEFAULT '',
+  title_bn TEXT NOT NULL DEFAULT '',
+  subtitle_en TEXT NOT NULL DEFAULT '',
+  subtitle_bn TEXT NOT NULL DEFAULT '',
+  settings_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  display_order INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'SCHEDULED', 'PUBLISHED', 'ARCHIVED')),
+  starts_at TIMESTAMPTZ,
+  ends_at TIMESTAMPTZ,
+  created_by TEXT,
+  updated_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_cms_sections_status_order ON cms_sections (status, display_order);
+
+CREATE TABLE IF NOT EXISTS banners (
+  id TEXT PRIMARY KEY,
+  title_en TEXT NOT NULL DEFAULT '',
+  title_bn TEXT NOT NULL DEFAULT '',
+  description_en TEXT NOT NULL DEFAULT '',
+  description_bn TEXT NOT NULL DEFAULT '',
+  desktop_image_url TEXT NOT NULL,
+  mobile_image_url TEXT,
+  cta_label_en TEXT NOT NULL DEFAULT '',
+  cta_label_bn TEXT NOT NULL DEFAULT '',
+  cta_url TEXT NOT NULL DEFAULT '/',
+  campaign_slug TEXT,
+  display_order INTEGER NOT NULL DEFAULT 0,
+  starts_at TIMESTAMPTZ,
+  ends_at TIMESTAMPTZ,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_banners_active_order ON banners (is_active, display_order);
+
+CREATE TABLE IF NOT EXISTS campaigns (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT UNIQUE NOT NULL,
+  description_en TEXT NOT NULL DEFAULT '',
+  description_bn TEXT NOT NULL DEFAULT '',
+  image_url TEXT,
+  starts_at TIMESTAMPTZ,
+  ends_at TIMESTAMPTZ,
+  discount_type TEXT CHECK (discount_type IN ('PERCENT', 'FIXED')),
+  discount_value INTEGER NOT NULL DEFAULT 0,
+  coupon_code TEXT,
+  included_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  excluded_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  outlet_scope JSONB NOT NULL DEFAULT '[]'::jsonb,
+  status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'SCHEDULED', 'ACTIVE', 'EXPIRED', 'ARCHIVED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_campaigns_status_dates ON campaigns (status, starts_at, ends_at);
+
+CREATE TABLE IF NOT EXISTS events (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT UNIQUE NOT NULL,
+  description_en TEXT NOT NULL DEFAULT '',
+  description_bn TEXT NOT NULL DEFAULT '',
+  image_url TEXT,
+  starts_at TIMESTAMPTZ,
+  ends_at TIMESTAMPTZ,
+  discount_type TEXT CHECK (discount_type IN ('PERCENT', 'FIXED')),
+  discount_value INTEGER,
+  coupon_code TEXT,
+  included_product_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  included_category_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  excluded_product_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  excluded_category_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  outlet_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'SCHEDULED', 'PUBLISHED', 'ARCHIVED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_events_status_dates ON events (status, starts_at, ends_at);
+
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS display_order INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS is_featured BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS is_new_arrival BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS seo_title TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS seo_description TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS display_order INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version TEXT PRIMARY KEY,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

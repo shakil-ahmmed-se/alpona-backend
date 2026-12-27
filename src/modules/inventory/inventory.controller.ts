@@ -44,13 +44,13 @@ function resolveReadScope(
   if (outletId === 'ALL') {
     return hasPermission(user, 'inventory:read:all')
       ? undefined
-      : outletScopeIds(user);
+      : user.outletIds;
   }
   if (outletId) {
     assertOutletAccess(user, outletId);
     return [outletId];
   }
-  return outletScopeIds(user);
+  return hasPermission(user, 'inventory:read:all') ? undefined : user.outletIds;
 }
 
 type TransferItemInput = {
