@@ -56,3 +56,19 @@ export class RetryPaymentDto {
   @IsIn(['BKASH', 'SSLCOMMERZ', 'COD'])
   paymentMethod?: PaymentMethod;
 }
+
+/** SSLCommerz posts the gateway validation identifier to our callback. */
+export class SslCommerzCallbackDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  val_id?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  tran_id?: string;
+
+  // Keep unknown gateway fields allowed; SSLCommerz adds provider metadata.
+  [key: string]: unknown;
+}

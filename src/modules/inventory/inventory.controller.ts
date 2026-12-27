@@ -88,6 +88,25 @@ export class InventoryController {
   }
 
   @RequirePermission('inventory:read:outlet')
+  @Get('low-stock')
+  async listLowStock(
+    @CurrentUser() user: AuthContext,
+    @Query('outletId') outletId?: string,
+    @Query('threshold') thresholdRaw?: string,
+  ) {
+    const scope = resolveReadScope(user, outletId);
+    const threshold = Math.max(0, Math.min(1000, Number(thresholdRaw ?? 3) || 3));
+    const rows = await this.db.rows(
+      `SELECT * FROM inventory
+       WHERE ($1::text[] IS NULL OR outlet_id = ANY($1::text[]))
+         AND (on_hand - reserved) <= $2
+       ORDER BY (on_hand - reserved) ASC, outlet_id, sku`,
+      [scope ?? null, threshold],
+    );
+    return rows.map((row) => ({ ...mapInventory(row), available: Number(row.on_hand) - Number(row.reserved), threshold }));
+  }
+
+  @RequirePermission('inventory:read:outlet')
   @Get('movements')
   async listMovements(
     @CurrentUser() user: AuthContext,

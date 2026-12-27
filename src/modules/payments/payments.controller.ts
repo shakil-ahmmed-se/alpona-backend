@@ -27,7 +27,9 @@ import {
   mapReservation,
 } from '../../db/mappers';
 import { insertReturning } from '../../db/sql.util';
-import { Public } from '../auth/auth.guard';
+import { signPaymentResultToken } from '../../common/utils/payment-result-token.util';
+import { CurrentUser, Public, RequirePermission } from '../auth/auth.guard';
+import type { AuthContext } from '../auth/auth.types';
 import { SslCommerzService } from './sslcommerz.service';
 import {
   InitiatePaymentDto,
@@ -47,6 +49,41 @@ const ALLOWED_PAYMENT_METHODS: PaymentMethod[] = ['BKASH', 'SSLCOMMERZ', 'COD'];
 @Controller()
 export class PaymentsController {
   constructor(private readonly db: DatabaseService, private readonly sslCommerz: SslCommerzService) {}
+
+  @RequirePermission('settings:payments:manage')
+  @Get('payments/reconciliation')
+  async reconciliation(
+    @CurrentUser() _user: AuthContext,
+    @Query('status') status?: string,
+    @Query('limit') limitRaw?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const allowed = new Set(['INITIATED', 'PENDING_GATEWAY', 'PAID', 'FAILED', 'CANCELLED', 'EXPIRED']);
+    const normalized = status?.toUpperCase();
+    const limit = Math.max(1, Math.min(200, Number(limitRaw ?? 50) || 50));
+    const rows = await this.db.rows(
+      `SELECT p.id, p.order_id, p.method, p.status, p.amount_poisha,
+              p.gateway_payment_id, p.trx_id, p.failure_reason,
+              p.created_at, p.updated_at, o.order_number, o.payment_status,
+              o.status AS order_status
+       FROM payment_attempts p
+       JOIN orders o ON o.id = p.order_id
+       WHERE ($1::text IS NULL OR p.status = $1)
+         AND ($3::timestamptz IS NULL OR p.updated_at >= $3::timestamptz)
+         AND ($4::date IS NULL OR p.updated_at < ($4::date + INTERVAL '1 day'))
+       ORDER BY p.updated_at DESC, p.id DESC
+       LIMIT $2`,
+      [normalized && allowed.has(normalized) ? normalized : null, limit, from || null, to || null],
+    );
+    return rows.map((row) => ({
+      id: row.id, orderId: row.order_id, orderNumber: row.order_number,
+      method: row.method, status: row.status, paymentStatus: row.payment_status,
+      orderStatus: row.order_status, amountPoisha: Number(row.amount_poisha),
+      gatewayPaymentId: row.gateway_payment_id, trxId: row.trx_id,
+      failureReason: row.failure_reason, createdAt: row.created_at, updatedAt: row.updated_at,
+    }));
+  }
 
   private async withItems(order: Order, executor: Executor = this.db.pool) {
     const rows = await this.db.rows(
@@ -515,63 +552,48 @@ export class PaymentsController {
     return this.verify({ paymentAttemptId: attemptId, orderId: row.order_id, trxId: String(validated.bank_tran_id || validated.val_id), amountPoisha, outcome: 'success' });
   }
 
-  @Public()
-  @Get('sslcommerz/success')
-  @Post('sslcommerz/success')
-  async sslSuccess(@Body() body: any, @Query() query: any, @Res() response: Response) { return this.sslCommerzRedirect({ ...query, ...body }, 'success', response); }
-
-  @Public()
-  @Get('sslcommerz/fail')
-  @Post('sslcommerz/fail')
-  async sslFail(@Body() body: any, @Query() query: any, @Res() response: Response) { return this.sslCommerzRedirect({ ...query, ...body }, 'fail', response); }
-
-  @Public()
-  @Get('sslcommerz/cancel')
-  @Post('sslcommerz/cancel')
-  async sslCancel(@Body() body: any, @Query() query: any, @Res() response: Response) { return this.sslCommerzRedirect({ ...query, ...body }, 'cancel', response); }
-
   private async sslCommerzRedirect(body: any, outcome: 'success' | 'fail' | 'cancel', response: Response) {
     const frontend = (process.env.FRONTEND_URL || process.env.FRONTEND_ORIGIN || 'http://localhost:3001').split(',')[0].replace(/\/$/, '');
     if (outcome !== 'success') return response.redirect(`${frontend}/checkout?payment=${outcome}`);
     const valId = String(body?.val_id || '').trim();
     if (!valId) return response.redirect(`${frontend}/checkout?payment=pending`);
     const result = await this.sslcommerzWebhook(body);
-    return response.redirect(`${frontend}/checkout?payment=success&orderId=${encodeURIComponent(String(result.orderId || ''))}`);
+    return response.redirect(`${frontend}/checkout?payment=success&resultToken=${encodeURIComponent(signPaymentResultToken(String(result.orderId || '')))}`);
   }
 
   @Public()
   @Post('payments/sslcommerz/success')
-  sslcommerzSuccessPost(@Body() body: any, @Res() response: any) {
+  sslcommerzSuccessPost(@Body() body: any, @Res() response: Response) {
     return this.sslCommerzRedirect(body, 'success', response);
   }
 
   @Public()
   @Get('payments/sslcommerz/success')
-  sslcommerzSuccessGet(@Query() query: any, @Res() response: any) {
+  sslcommerzSuccessGet(@Query() query: any, @Res() response: Response) {
     return this.sslCommerzRedirect(query, 'success', response);
   }
 
   @Public()
   @Post('payments/sslcommerz/fail')
-  sslcommerzFailPost(@Body() body: any, @Res() response: any) {
+  sslcommerzFailPost(@Body() body: any, @Res() response: Response) {
     return this.sslCommerzRedirect(body, 'fail', response);
   }
 
   @Public()
   @Get('payments/sslcommerz/fail')
-  sslcommerzFailGet(@Query() query: any, @Res() response: any) {
+  sslcommerzFailGet(@Query() query: any, @Res() response: Response) {
     return this.sslCommerzRedirect(query, 'fail', response);
   }
 
   @Public()
   @Post('payments/sslcommerz/cancel')
-  sslcommerzCancelPost(@Body() body: any, @Res() response: any) {
+  sslcommerzCancelPost(@Body() body: any, @Res() response: Response) {
     return this.sslCommerzRedirect(body, 'cancel', response);
   }
 
   @Public()
   @Get('payments/sslcommerz/cancel')
-  sslcommerzCancelGet(@Query() query: any, @Res() response: any) {
+  sslcommerzCancelGet(@Query() query: any, @Res() response: Response) {
     return this.sslCommerzRedirect(query, 'cancel', response);
   }
 

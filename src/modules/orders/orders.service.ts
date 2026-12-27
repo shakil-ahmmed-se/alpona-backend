@@ -118,10 +118,10 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     );
     this.sweepTimer = setInterval(() => {
       void this.expireStaleReservations()
-        .then(({ expiredOrders, expiredReservations }) => {
-          if (expiredOrders > 0 || expiredReservations > 0) {
+        .then(({ expiredOrders, expiredReservations, reconciledAttempts }) => {
+          if (expiredOrders > 0 || expiredReservations > 0 || reconciledAttempts > 0) {
             this.logger.log(
-              `Expired ${expiredOrders} unpaid order(s) and released ${expiredReservations} reservation(s)`,
+              `Expired ${expiredOrders} unpaid order(s), released ${expiredReservations} reservation(s), reconciled ${reconciledAttempts} payment attempt(s)`,
             );
           }
         })
@@ -151,6 +151,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       const nowIso = new Date(nowMs).toISOString();
       let expiredReservations = 0;
       let expiredOrders = 0;
+      let reconciledAttempts = 0;
 
       const res = await client.query(
         `SELECT * FROM stock_reservations
@@ -213,7 +214,23 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      return { expiredOrders, expiredReservations };
+      // Reconcile gateway attempts whose order has already been cancelled or
+      // expired. This protects against delayed/retried gateway callbacks and
+      // keeps the payment ledger consistent with the order state.
+      const reconciled = await client.query(
+        `UPDATE payment_attempts p
+         SET status = 'EXPIRED', failure_reason = COALESCE(p.failure_reason, 'order_expired'), updated_at = $1
+         FROM orders o
+         WHERE p.order_id = o.id
+           AND p.status IN ('INITIATED', 'PENDING_GATEWAY')
+           AND o.status = 'CANCELLED'
+           AND o.payment_status IN ('EXPIRED', 'CANCELLED')
+         RETURNING p.id`,
+        [nowIso],
+      );
+      reconciledAttempts = reconciled.rowCount ?? 0;
+
+      return { expiredOrders, expiredReservations, reconciledAttempts };
     });
   }
 

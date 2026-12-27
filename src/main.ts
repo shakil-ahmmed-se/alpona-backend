@@ -3,8 +3,10 @@ import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
+import { validateRuntimeConfiguration } from './common/utils/env-validation.util';
 
 async function bootstrap() {
+  validateRuntimeConfiguration();
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix('api/v1');
   // Accept the un-prefixed Facebook OAuth callback path (some deployments set

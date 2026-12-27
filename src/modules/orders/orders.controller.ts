@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  NotFoundException,
   Headers,
   Param,
   Patch,
@@ -13,6 +14,7 @@ import { CurrentUser, Public, RequirePermission } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/auth.types';
 import { CheckoutDto, StaffOrderDto } from './dto/checkout.dto';
 import { OrdersService } from './orders.service';
+import { verifyPaymentResultToken } from '../../common/utils/payment-result-token.util';
 
 @Controller()
 export class OrdersController {
@@ -73,8 +75,10 @@ export class OrdersController {
   }
 
   @Public()
-  @Get('orders/:id/payment-result')
-  getPaidPaymentResult(@Param('id') id: string) {
+  @Get('orders/payment-result')
+  getPaidPaymentResult(@Query('token') token?: string) {
+    const id = token ? verifyPaymentResultToken(token) : null;
+    if (!id) throw new NotFoundException('Payment result expired or invalid');
     return this.ordersService.getPaidOrderForPaymentResult(id);
   }
 
