@@ -28,6 +28,14 @@ import {
   verifyGoogleIdToken,
   type VerifiedGoogleProfile,
 } from './google-oauth';
+import {
+  buildFacebookAuthorizeUrl,
+  DEFAULT_FACEBOOK_GRAPH_VERSION,
+  exchangeFacebookAuthCode,
+  generateFacebookOAuthState,
+  verifyFacebookAccessToken,
+  type VerifiedFacebookProfile,
+} from './facebook-oauth';
 
 @Injectable()
 export class AuthService {
@@ -75,11 +83,58 @@ export class AuthService {
     return Boolean(this.googleClientId && this.googleClientSecret);
   }
 
-  /** Builds the SPA redirect URL carrying either a one-time code or an error. */
-  buildFrontendAuthRedirect(params: { code?: string; error?: string }): string {
+  private get facebookAppId(): string {
+    return process.env.FACEBOOK_APP_ID?.trim() ?? '';
+  }
+
+  private get facebookAppSecret(): string {
+    return process.env.FACEBOOK_APP_SECRET?.trim() ?? '';
+  }
+
+  private get facebookGraphVersion(): string {
+    return (
+      process.env.FACEBOOK_GRAPH_VERSION?.trim() || DEFAULT_FACEBOOK_GRAPH_VERSION
+    );
+  }
+
+  /**
+   * The exact redirect URI registered as a Valid OAuth Redirect URI in the
+   * Facebook app dashboard. Uses FACEBOOK_CALLBACK_URL when provided, otherwise
+   * derives the canonical API route.
+   */
+  private get facebookRedirectUri(): string {
+    const explicit = (
+      process.env.FACEBOOK_CALLBACK_URL ||
+      process.env.FACEBOOK_REDIRECT_URI ||
+      ''
+    ).trim();
+    if (explicit) return explicit;
+    const base = (
+      process.env.BACKEND_PUBLIC_URL?.trim() ||
+      process.env.BACKEND_URL?.trim() ||
+      `http://localhost:${process.env.PORT?.trim() || 4001}`
+    ).replace(/\/+$/, '');
+    return `${base}/api/v1/auth/facebook/callback`;
+  }
+
+  private get isFacebookOAuthConfigured(): boolean {
+    return Boolean(this.facebookAppId && this.facebookAppSecret);
+  }
+
+  /**
+   * Builds the SPA redirect URL carrying either a one-time code or an error.
+   * Param names are provider-prefixed (`google_code`/`google_error`,
+   * `facebook_code`/`facebook_error`).
+   */
+  buildFrontendAuthRedirect(params: {
+    code?: string;
+    error?: string;
+    provider?: 'google' | 'facebook';
+  }): string {
+    const provider = params.provider ?? 'google';
     const url = new URL('/auth', this.frontendOrigin);
-    if (params.code) url.searchParams.set('google_code', params.code);
-    if (params.error) url.searchParams.set('google_error', params.error);
+    if (params.code) url.searchParams.set(`${provider}_code`, params.code);
+    if (params.error) url.searchParams.set(`${provider}_error`, params.error);
     return url.toString();
   }
 
@@ -361,16 +416,7 @@ export class AuthService {
         nonce: stateRow.nonce ?? undefined,
       });
       const user = await this.resolveGoogleUser(profile);
-
-      const loginCode = generateOneTimeLoginCode();
-      const now = Date.now();
-      await this.db.query(
-        'INSERT INTO oauth_login_codes (code_hash, user_id, expires_at) VALUES ($1, $2, $3)',
-        [hashLoginCode(loginCode), user.id, now + 120_000],
-      );
-      await this.db.query('DELETE FROM oauth_login_codes WHERE expires_at < $1', [
-        now,
-      ]);
+      const loginCode = await this.issueOneTimeLoginCode(user.id);
       return this.buildFrontendAuthRedirect({ code: loginCode });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown error';
@@ -388,11 +434,25 @@ export class AuthService {
     }
   }
 
-  /** Exchanges the short-lived one-time code delivered to the SPA for an app JWT. */
-  async exchangeGoogleLoginCode(rawCode: string) {
+  /** Stores a short-lived, single-use code that the SPA redeems for a JWT. */
+  private async issueOneTimeLoginCode(userId: string): Promise<string> {
+    const loginCode = generateOneTimeLoginCode();
+    const now = Date.now();
+    await this.db.query(
+      'INSERT INTO oauth_login_codes (code_hash, user_id, expires_at) VALUES ($1, $2, $3)',
+      [hashLoginCode(loginCode), userId, now + 120_000],
+    );
+    await this.db.query('DELETE FROM oauth_login_codes WHERE expires_at < $1', [
+      now,
+    ]);
+    return loginCode;
+  }
+
+  /** Atomically consumes a one-time OAuth code and issues the app JWT. */
+  private async exchangeLoginCode(rawCode: string, providerLabel: string) {
     const code = rawCode?.trim();
     if (!code) {
-      throw new BadRequestException('Google login code is required');
+      throw new BadRequestException(`${providerLabel} login code is required`);
     }
 
     return this.db.tx(async (client) => {
@@ -403,7 +463,7 @@ export class AuthService {
       const userId = consumed.rows[0]?.user_id;
       if (!userId) {
         throw new UnauthorizedException(
-          'Invalid or expired Google login code',
+          `Invalid or expired ${providerLabel} login code`,
         );
       }
       const userRes = await client.query(
@@ -414,6 +474,198 @@ export class AuthService {
         throw new UnauthorizedException('Account is inactive');
       }
       return this.issueToken(mapUser(userRes.rows[0]));
+    });
+  }
+
+  /** Exchanges the short-lived one-time code delivered to the SPA for an app JWT. */
+  async exchangeGoogleLoginCode(rawCode: string) {
+    return this.exchangeLoginCode(rawCode, 'Google');
+  }
+
+  /** Exchanges the Facebook one-time code delivered to the SPA for an app JWT. */
+  async exchangeFacebookLoginCode(rawCode: string) {
+    return this.exchangeLoginCode(rawCode, 'Facebook');
+  }
+
+  /**
+   * Starts the Facebook Login authorization-code flow. The `state` is stored
+   * server-side (single-use, 10 minute TTL) and validated on callback.
+   */
+  async startFacebookLogin(): Promise<string> {
+    if (!this.isFacebookOAuthConfigured) {
+      throw new ServiceUnavailableException(
+        'Facebook login is not configured. Set FACEBOOK_APP_ID and FACEBOOK_APP_SECRET on the server.',
+      );
+    }
+
+    const state = generateFacebookOAuthState();
+    const redirectUri = this.facebookRedirectUri;
+    const now = Date.now();
+
+    await this.db.query('DELETE FROM oauth_states WHERE expires_at < $1', [now]);
+    await this.db.query(
+      `INSERT INTO oauth_states (state, code_verifier, nonce, redirect_uri, expires_at)
+       VALUES ($1, $2, NULL, $3, $4)`,
+      [state, '', redirectUri, now + 10 * 60 * 1000],
+    );
+
+    return buildFacebookAuthorizeUrl({
+      appId: this.facebookAppId,
+      redirectUri,
+      state,
+      graphVersion: this.facebookGraphVersion,
+    });
+  }
+
+  /**
+   * Handles Facebook's redirect back to the backend. Always returns a frontend
+   * redirect URL: `/auth?facebook_code=<one-time code>` on success or
+   * `/auth?facebook_error=<reason>` on failure.
+   */
+  async handleFacebookCallback(input: {
+    code?: string;
+    state?: string;
+    error?: string;
+    errorReason?: string;
+  }): Promise<string> {
+    const failed = (error: string) =>
+      this.buildFrontendAuthRedirect({ provider: 'facebook', error });
+
+    if (input.error) {
+      if (input.state) {
+        await this.db
+          .query('DELETE FROM oauth_states WHERE state = $1', [input.state])
+          .catch(() => undefined);
+      }
+      const denied =
+        input.error === 'access_denied' || input.errorReason === 'user_denied';
+      return failed(denied ? 'access_denied' : 'facebook_error');
+    }
+
+    const state = input.state?.trim();
+    if (!state) return failed('invalid_state');
+    if (!this.isFacebookOAuthConfigured) return failed('not_configured');
+
+    // State is single-use: consume it atomically before processing the callback.
+    const stateRow = await this.db.one(
+      'DELETE FROM oauth_states WHERE state = $1 RETURNING *',
+      [state],
+    );
+    if (!stateRow || Number(stateRow.expires_at) < Date.now()) {
+      return failed('invalid_state');
+    }
+
+    const code = input.code?.trim();
+    if (!code) return failed('missing_code');
+
+    try {
+      const tokens = await exchangeFacebookAuthCode({
+        code,
+        appId: this.facebookAppId,
+        appSecret: this.facebookAppSecret,
+        redirectUri: stateRow.redirect_uri || this.facebookRedirectUri,
+        graphVersion: this.facebookGraphVersion,
+      });
+      const profile = await verifyFacebookAccessToken({
+        accessToken: tokens.accessToken,
+        appId: this.facebookAppId,
+        appSecret: this.facebookAppSecret,
+        graphVersion: this.facebookGraphVersion,
+      });
+      const user = await this.resolveFacebookUser(profile);
+      const loginCode = await this.issueOneTimeLoginCode(user.id);
+      return this.buildFrontendAuthRedirect({
+        provider: 'facebook',
+        code: loginCode,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unknown error';
+      this.logger.warn(`Facebook login callback failed: ${message}`);
+      if (message.includes('Staff accounts')) {
+        return failed('staff_not_allowed');
+      }
+      if (message.includes('no email')) {
+        return failed('email_unavailable');
+      }
+      if (message.includes('Account is inactive')) {
+        return failed('account_inactive');
+      }
+      return failed('facebook_auth_failed');
+    }
+  }
+
+  /**
+   * Finds or creates the customer account for a verified Facebook profile.
+   * Staff accounts can never be created or signed into through Facebook.
+   */
+  private async resolveFacebookUser(
+    profile: VerifiedFacebookProfile,
+  ): Promise<User> {
+    const email = profile.email.trim();
+    const sub = (profile.id ?? '').trim() || null;
+
+    return this.db.tx(async (client) => {
+      let row: Record<string, any> | undefined;
+      if (sub) {
+        const bySub = await client.query(
+          'SELECT * FROM users WHERE facebook_sub = $1 LIMIT 1',
+          [sub],
+        );
+        row = bySub.rows[0];
+      }
+      if (!row) {
+        const byEmail = await client.query(
+          'SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1',
+          [email],
+        );
+        row = byEmail.rows[0];
+      }
+
+      if (row) {
+        const existing = mapUser(row);
+        if (existing.role !== 'customer') {
+          throw new UnauthorizedException(
+            'Staff accounts must sign in with email and password',
+          );
+        }
+        if (!existing.isActive) {
+          throw new UnauthorizedException('Account is inactive');
+        }
+        if (sub) {
+          if (existing.facebookSub && existing.facebookSub !== sub) {
+            throw new UnauthorizedException(
+              'Facebook account does not match the linked account',
+            );
+          }
+          if (!existing.facebookSub) {
+            await client.query(
+              'UPDATE users SET facebook_sub = $1 WHERE id = $2',
+              [sub, existing.id],
+            );
+          }
+        }
+        await this.ensureCustomerForUser(client, existing, '');
+        return existing;
+      }
+
+      const now = new Date().toISOString();
+      const created: User = {
+        id: `usr-${randomUUID().slice(0, 8)}`,
+        name: profile.name || email.split('@')[0],
+        email,
+        facebookSub: sub ?? undefined,
+        role: 'customer',
+        outletIds: [],
+        isActive: true,
+        createdAt: now,
+      };
+      await client.query(
+        `INSERT INTO users (id, name, email, facebook_sub, role, outlet_ids, is_active, created_at)
+         VALUES ($1, $2, $3, $4, $5, '[]'::jsonb, TRUE, $6)`,
+        [created.id, created.name, created.email, sub, created.role, now],
+      );
+      await this.ensureCustomerForUser(client, created, '');
+      return created;
     });
   }
 

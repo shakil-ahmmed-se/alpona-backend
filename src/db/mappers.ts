@@ -205,6 +205,7 @@ export function mapUser(r: Row): User {
     phone: r.phone ?? undefined,
     passwordHash: r.password_hash ?? undefined,
     googleSub: r.google_sub ?? undefined,
+    facebookSub: r.facebook_sub ?? undefined,
     role: r.role as UserRole,
     outletIds: jsonArray<string>(r.outlet_ids),
     isActive: Boolean(r.is_active),

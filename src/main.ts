@@ -7,6 +7,16 @@ import { AppModule } from './app.module';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix('api/v1');
+  // Accept the un-prefixed Facebook OAuth callback path (some deployments set
+  // FACEBOOK_CALLBACK_URL=http://host/auth/facebook/callback) and forward it to
+  // the canonical API route, preserving the query string.
+  const expressApp = app.getHttpAdapter().getInstance();
+  expressApp.get('/auth/facebook/callback', (req: any, res: any) => {
+    const original = typeof req.originalUrl === 'string' ? req.originalUrl : '';
+    const queryIndex = original.indexOf('?');
+    const search = queryIndex >= 0 ? original.slice(queryIndex) : '';
+    res.redirect(307, `/api/v1/auth/facebook/callback${search}`);
+  });
   app.use(helmet());
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),

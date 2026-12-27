@@ -95,6 +95,53 @@ export class AuthController {
     return this.authService.exchangeGoogleLoginCode(body?.code ?? '');
   }
 
+  @Public()
+  @RateLimit(20, 60_000)
+  @Get('facebook/start')
+  async facebookStart(@Res() res: Response) {
+    try {
+      const url = await this.authService.startFacebookLogin();
+      return res.redirect(url);
+    } catch (err) {
+      const error =
+        err instanceof ServiceUnavailableException
+          ? 'not_configured'
+          : 'facebook_auth_failed';
+      return res.redirect(
+        this.authService.buildFrontendAuthRedirect({
+          provider: 'facebook',
+          error,
+        }),
+      );
+    }
+  }
+
+  @Public()
+  @RateLimit(30, 60_000)
+  @Get('facebook/callback')
+  async facebookCallback(
+    @Query('code') code: string | undefined,
+    @Query('state') state: string | undefined,
+    @Query('error') error: string | undefined,
+    @Query('error_reason') errorReason: string | undefined,
+    @Res() res: Response,
+  ) {
+    const url = await this.authService.handleFacebookCallback({
+      code,
+      state,
+      error,
+      errorReason,
+    });
+    return res.redirect(url);
+  }
+
+  @Public()
+  @RateLimit(20, 60_000)
+  @Post('facebook/exchange')
+  facebookExchange(@Body() body: { code: string }) {
+    return this.authService.exchangeFacebookLoginCode(body?.code ?? '');
+  }
+
   @Get('me')
   me(@CurrentUser() user: AuthContext) {
     return this.authService.me(user);

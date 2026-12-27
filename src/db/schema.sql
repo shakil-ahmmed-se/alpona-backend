@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS users (
   phone TEXT UNIQUE,
   password_hash TEXT,
   google_sub TEXT,
+  facebook_sub TEXT,
   role TEXT NOT NULL CHECK (role IN ('customer', 'sales', 'manager', 'admin')),
   outlet_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -153,6 +154,10 @@ CREATE TABLE IF NOT EXISTS users (
 ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub
   ON users(google_sub) WHERE google_sub IS NOT NULL;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS facebook_sub TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_facebook_sub
+  ON users(facebook_sub) WHERE facebook_sub IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS customers (
   id TEXT PRIMARY KEY,
@@ -438,7 +443,8 @@ CREATE TABLE IF NOT EXISTS otp_records (
   attempts INTEGER NOT NULL DEFAULT 0
 );
 
--- Server-side OAuth state (single-use) for the Google authorization-code flow.
+-- Server-side OAuth state (single-use) for the Google and Facebook
+-- authorization-code flows. Facebook flows leave code_verifier/nonce empty.
 CREATE TABLE IF NOT EXISTS oauth_states (
   state TEXT PRIMARY KEY,
   code_verifier TEXT NOT NULL,

@@ -157,6 +157,7 @@ export interface User {
   phone?: string;
   passwordHash?: string;
   googleSub?: string;
+  facebookSub?: string;
   role: UserRole;
   outletIds: string[];
   isActive: boolean;

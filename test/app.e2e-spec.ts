@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { createSign, generateKeyPairSync, type KeyObject } from 'crypto';
+import { createHmac, createSign, generateKeyPairSync, randomUUID, type KeyObject } from 'crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import request from 'supertest';
@@ -684,5 +684,839 @@ describe('Alpona E-Commerce API (e2e)', () => {
     expect(auditRows.map((r) => r.action)).toEqual(
       expect.arrayContaining(['contact:status', 'contact:notes', 'contact:assign']),
     );
+  });
+
+  it('signs in admin, manager, sales and customer accounts with role-scoped RBAC', async () => {
+    const server = app.getHttpServer();
+    const accounts = [
+      {
+        role: 'admin',
+        email: 'admin@alpona.com',
+        password: 'Admin@1234',
+        outlets: ['out-dhanmondi', 'out-gulshan', 'out-ctg'],
+      },
+      {
+        role: 'manager',
+        email: 'manager@alpona.com',
+        password: 'Manager@1234',
+        outlets: ['out-dhanmondi'],
+      },
+      {
+        role: 'sales',
+        email: 'sales@alpona.com',
+        password: 'Sales@1234',
+        outlets: ['out-dhanmondi'],
+      },
+      {
+        role: 'customer',
+        email: 'rahim@example.com',
+        password: 'Customer@1234',
+        outlets: [],
+      },
+    ] as const;
+    const tokens: Record<string, string> = {};
+
+    for (const [index, account] of accounts.entries()) {
+      const login = await request(server)
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', `10.77.0.${index + 1}`)
+        .send({ emailOrPhone: account.email, password: account.password })
+        .expect(201);
+      expect(login.body.accessToken).toBeTruthy();
+      expect(login.body.user).toMatchObject({
+        email: account.email,
+        role: account.role,
+      });
+      expect([...login.body.user.outletIds].sort()).toEqual([...account.outlets].sort());
+      tokens[account.role] = login.body.accessToken;
+
+      const me = await request(server)
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${login.body.accessToken}`)
+        .expect(200);
+      expect(me.body).toMatchObject({ email: account.email, role: account.role });
+    }
+
+    // Email field alias and wrong-password rejection.
+    await request(server)
+      .post('/api/v1/auth/login')
+      .set('X-Forwarded-For', '10.77.0.21')
+      .send({ email: 'sales@alpona.com', password: 'Sales@1234' })
+      .expect(201);
+    await request(server)
+      .post('/api/v1/auth/login')
+      .set('X-Forwarded-For', '10.77.0.22')
+      .send({ emailOrPhone: 'admin@alpona.com', password: 'not-the-password' })
+      .expect(401);
+    await request(server).get('/api/v1/auth/me').expect(401);
+
+    // Staff directory is admin-only (settings:users:manage).
+    const staffAccess: Record<string, number> = { admin: 200, manager: 403, sales: 403, customer: 403 };
+    // Customers CRM is available to all three staff roles (customer:read).
+    const customerAccess: Record<string, number> = { admin: 200, manager: 200, sales: 200, customer: 403 };
+    // Contact inbox is branch-scoped staff-only (contact:read).
+    const inboxAccess: Record<string, number> = { admin: 200, manager: 200, sales: 200, customer: 403 };
+
+    for (const account of accounts) {
+      const auth = `Bearer ${tokens[account.role]}`;
+      await request(server).get('/api/v1/staff').set('Authorization', auth).expect(staffAccess[account.role]);
+      await request(server).get('/api/v1/customers').set('Authorization', auth).expect(customerAccess[account.role]);
+      await request(server).get('/api/v1/contact-messages').set('Authorization', auth).expect(inboxAccess[account.role]);
+
+      // Assignment is admin/manager only (contact:assign). Allowed roles pass
+      // the permission gate and hit the 404 for the unknown message id.
+      await request(server)
+        .patch('/api/v1/contact-messages/msg-does-not-exist/assign')
+        .set('Authorization', auth)
+        .send({ assignedTo: 'usr-sales' })
+        .expect(account.role === 'admin' || account.role === 'manager' ? 404 : 403);
+
+      // Status updates: staff roles reach the 404, customers are forbidden.
+      await request(server)
+        .patch('/api/v1/contact-messages/msg-does-not-exist/status')
+        .set('Authorization', auth)
+        .send({ status: 'IN_PROGRESS' })
+        .expect(account.role === 'customer' ? 403 : 404);
+    }
+
+    // Only admin can look into another outlet's inbox (manager/sales are scoped to Dhanmondi).
+    await request(server)
+      .get('/api/v1/contact-messages?branchId=out-ctg')
+      .set('Authorization', `Bearer ${tokens.admin}`)
+      .expect(200);
+    for (const role of ['manager', 'sales'] as const) {
+      await request(server)
+        .get('/api/v1/contact-messages?branchId=out-ctg')
+        .set('Authorization', `Bearer ${tokens[role]}`)
+        .expect(403);
+    }
+
+    await request(server)
+      .post('/api/v1/auth/logout')
+      .set('Authorization', `Bearer ${tokens.customer}`)
+      .expect(201);
+  });
+
+  it('completes the server-side Facebook OAuth flow, links customers and blocks staff accounts', async () => {
+    const envKeys = [
+      'FACEBOOK_APP_ID',
+      'FACEBOOK_APP_SECRET',
+      'FACEBOOK_CALLBACK_URL',
+      'FACEBOOK_GRAPH_VERSION',
+    ] as const;
+    const previousEnv = Object.fromEntries(
+      envKeys.map((key) => [key, process.env[key]]),
+    ) as Record<(typeof envKeys)[number], string | undefined>;
+
+    process.env.FACEBOOK_APP_ID = 'e2e-facebook-app-id';
+    process.env.FACEBOOK_APP_SECRET = 'e2e-facebook-app-secret';
+    process.env.FACEBOOK_CALLBACK_URL =
+      'http://localhost:4000/api/v1/auth/facebook/callback';
+    delete process.env.FACEBOOK_GRAPH_VERSION;
+
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    let nextProfile: { id: string; name?: string; email?: string } = {
+      id: 'fb-e2e-buyer',
+      name: 'Facebook Buyer',
+      email: 'facebook.buyer@example.com',
+    };
+    let tokenValid = true;
+    let debugAppId = 'e2e-facebook-app-id';
+    let tokenExchangeError: string | null = null;
+
+    const expectedProof = createHmac('sha256', 'e2e-facebook-app-secret')
+      .update('fb-e2e-access-token')
+      .digest('hex');
+
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url,
+        );
+        if (url.origin === 'https://graph.facebook.com' && url.pathname === '/v23.0/oauth/access_token') {
+          if (tokenExchangeError) {
+            return json(
+              { error: { message: tokenExchangeError, type: 'OAuthException', code: 100 } },
+              400,
+            );
+          }
+          expect(url.searchParams.get('code')).toBe('valid-facebook-code');
+          expect(url.searchParams.get('client_id')).toBe('e2e-facebook-app-id');
+          expect(url.searchParams.get('client_secret')).toBe('e2e-facebook-app-secret');
+          expect(url.searchParams.get('redirect_uri')).toBe(
+            'http://localhost:4000/api/v1/auth/facebook/callback',
+          );
+          return json({ access_token: 'fb-e2e-access-token', token_type: 'bearer' });
+        }
+        if (url.origin === 'https://graph.facebook.com' && url.pathname === '/v23.0/debug_token') {
+          expect(url.searchParams.get('input_token')).toBe('fb-e2e-access-token');
+          expect(url.searchParams.get('access_token')).toBe(
+            'e2e-facebook-app-id|e2e-facebook-app-secret',
+          );
+          return json({
+            data: {
+              app_id: debugAppId,
+              is_valid: tokenValid,
+              user_id: nextProfile.id,
+              type: 'USER',
+              scopes: ['email', 'public_profile'],
+            },
+          });
+        }
+        if (url.origin === 'https://graph.facebook.com' && url.pathname === '/v23.0/me') {
+          expect(url.searchParams.get('fields')).toBe('id,name,email');
+          expect(url.searchParams.get('access_token')).toBe('fb-e2e-access-token');
+          expect(url.searchParams.get('appsecret_proof')).toBe(expectedProof);
+          return json(nextProfile);
+        }
+        throw new Error(`Unexpected fetch during Facebook OAuth test: ${url.toString()}`);
+      });
+
+    const startFlow = async () => {
+      const start = await request(app.getHttpServer())
+        .get('/api/v1/auth/facebook/start')
+        .expect(302);
+      const authorizeUrl = new URL(start.headers.location);
+      const state = authorizeUrl.searchParams.get('state') as string;
+      const stateRow = await db.one('SELECT * FROM oauth_states WHERE state = $1', [state]);
+      return { authorizeUrl, state, stateRow };
+    };
+    const callbackWith = (query: Record<string, string>) =>
+      request(app.getHttpServer())
+        .get('/api/v1/auth/facebook/callback')
+        .query(query)
+        .expect(302);
+
+    try {
+      // 1. Start: redirects to the Facebook consent screen with state stored server-side.
+      const first = await startFlow();
+      expect(`${first.authorizeUrl.origin}${first.authorizeUrl.pathname}`).toBe(
+        'https://www.facebook.com/v23.0/dialog/oauth',
+      );
+      expect(first.authorizeUrl.searchParams.get('client_id')).toBe('e2e-facebook-app-id');
+      expect(first.authorizeUrl.searchParams.get('response_type')).toBe('code');
+      expect(first.authorizeUrl.searchParams.get('scope')).toBe('email,public_profile');
+      expect(first.authorizeUrl.searchParams.get('redirect_uri')).toBe(
+        'http://localhost:4000/api/v1/auth/facebook/callback',
+      );
+      expect(first.stateRow).toBeDefined();
+      expect(Number(first.stateRow.expires_at)).toBeGreaterThan(Date.now());
+      expect(first.stateRow.redirect_uri).toBe(
+        'http://localhost:4000/api/v1/auth/facebook/callback',
+      );
+
+      // 2. Callback: exchanges the code, verifies the token/profile, returns a one-time SPA code.
+      const callback = await callbackWith({ code: 'valid-facebook-code', state: first.state });
+      const frontendRedirect = new URL(callback.headers.location);
+      expect(frontendRedirect.origin).toBe('http://localhost:3001');
+      expect(frontendRedirect.pathname).toBe('/auth');
+      expect(frontendRedirect.searchParams.get('facebook_error')).toBeNull();
+      const oneTimeCode = frontendRedirect.searchParams.get('facebook_code');
+      expect(oneTimeCode).toBeTruthy();
+      const stateAfter = await db.one('SELECT * FROM oauth_states WHERE state = $1', [
+        first.state,
+      ]);
+      expect(stateAfter).toBeUndefined();
+
+      // 3. Exchange the one-time code for the app JWT; replay must fail.
+      const exchanged = await request(app.getHttpServer())
+        .post('/api/v1/auth/facebook/exchange')
+        .send({ code: oneTimeCode })
+        .expect(201);
+      expect(exchanged.body.accessToken).toBeTruthy();
+      expect(exchanged.body.user.email).toBe('facebook.buyer@example.com');
+      expect(exchanged.body.user.role).toBe('customer');
+      const createdUser = await db.one(
+        'SELECT * FROM users WHERE LOWER(email) = LOWER($1)',
+        ['facebook.buyer@example.com'],
+      );
+      expect(createdUser.facebook_sub).toBe('fb-e2e-buyer');
+      expect(createdUser.google_sub).toBeNull();
+      expect(createdUser.role).toBe('customer');
+      const createdCustomer = await db.one('SELECT * FROM customers WHERE user_id = $1', [
+        createdUser.id,
+      ]);
+      expect(createdCustomer).toBeDefined();
+      const me = await request(app.getHttpServer())
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${exchanged.body.accessToken}`)
+        .expect(200);
+      expect(me.body.email).toBe('facebook.buyer@example.com');
+
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/facebook/exchange')
+        .send({ code: oneTimeCode })
+        .expect(401);
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/facebook/exchange')
+        .send({ code: '' })
+        .expect(400);
+
+      // 4. Returning Facebook user: same account is reused, not duplicated.
+      nextProfile = {
+        id: 'fb-e2e-buyer',
+        name: 'Facebook Buyer Updated',
+        email: 'Facebook.Buyer@Example.COM',
+      };
+      const second = await startFlow();
+      const secondCallback = await callbackWith({
+        code: 'valid-facebook-code',
+        state: second.state,
+      });
+      const secondCode = new URL(secondCallback.headers.location).searchParams.get(
+        'facebook_code',
+      );
+      const secondExchange = await request(app.getHttpServer())
+        .post('/api/v1/auth/facebook/exchange')
+        .send({ code: secondCode })
+        .expect(201);
+      expect(secondExchange.body.user.id).toBe(createdUser.id);
+      const linkedRows = await db.rows(
+        'SELECT id FROM users WHERE facebook_sub = $1',
+        ['fb-e2e-buyer'],
+      );
+      expect(linkedRows).toHaveLength(1);
+
+      // 5. Invalid, replayed and missing state are rejected.
+      const invalidState = await callbackWith({ code: 'valid-facebook-code', state: 'unknown-state' });
+      expect(new URL(invalidState.headers.location).searchParams.get('facebook_error')).toBe(
+        'invalid_state',
+      );
+      const replayedState = await callbackWith({ code: 'valid-facebook-code', state: first.state });
+      expect(new URL(replayedState.headers.location).searchParams.get('facebook_error')).toBe(
+        'invalid_state',
+      );
+      const noState = await callbackWith({ code: 'valid-facebook-code' });
+      expect(new URL(noState.headers.location).searchParams.get('facebook_error')).toBe(
+        'invalid_state',
+      );
+
+      // 6. User cancellation (denied consent) is reported distinctly and clears state.
+      const deniedStart = await startFlow();
+      const denied = await callbackWith({
+        error: 'access_denied',
+        error_reason: 'user_denied',
+        state: deniedStart.state,
+      });
+      expect(new URL(denied.headers.location).searchParams.get('facebook_error')).toBe(
+        'access_denied',
+      );
+      expect(await db.one('SELECT * FROM oauth_states WHERE state = $1', [deniedStart.state])).toBeUndefined();
+
+      // 7. Missing authorization code.
+      const missingCodeStart = await startFlow();
+      const missingCode = await callbackWith({ state: missingCodeStart.state });
+      expect(new URL(missingCode.headers.location).searchParams.get('facebook_error')).toBe(
+        'missing_code',
+      );
+
+      // 8. Staff emails are refused through Facebook login.
+      nextProfile = { id: 'fb-e2e-staff', name: 'System Admin', email: 'admin@alpona.com' };
+      const staffStart = await startFlow();
+      const staffCallback = await callbackWith({
+        code: 'valid-facebook-code',
+        state: staffStart.state,
+      });
+      expect(new URL(staffCallback.headers.location).searchParams.get('facebook_error')).toBe(
+        'staff_not_allowed',
+      );
+      const staffLinked = await db.one('SELECT * FROM users WHERE facebook_sub = $1', [
+        'fb-e2e-staff',
+      ]);
+      expect(staffLinked).toBeUndefined();
+
+      // 9. Facebook accounts without an email are refused with a clear reason.
+      nextProfile = { id: 'fb-e2e-noemail', name: 'No Email' };
+      const noEmailStart = await startFlow();
+      const noEmailCallback = await callbackWith({
+        code: 'valid-facebook-code',
+        state: noEmailStart.state,
+      });
+      expect(new URL(noEmailCallback.headers.location).searchParams.get('facebook_error')).toBe(
+        'email_unavailable',
+      );
+
+      // 10. Tokens that are invalid or belong to another app are rejected.
+      tokenValid = false;
+      nextProfile = { id: 'fb-e2e-bad', email: 'bad.token@example.com', name: 'Bad Token' };
+      const invalidTokenStart = await startFlow();
+      const invalidTokenCallback = await callbackWith({
+        code: 'valid-facebook-code',
+        state: invalidTokenStart.state,
+      });
+      expect(new URL(invalidTokenCallback.headers.location).searchParams.get('facebook_error')).toBe(
+        'facebook_auth_failed',
+      );
+      tokenValid = true;
+      debugAppId = 'some-other-app';
+      const wrongAppStart = await startFlow();
+      const wrongAppCallback = await callbackWith({
+        code: 'valid-facebook-code',
+        state: wrongAppStart.state,
+      });
+      expect(new URL(wrongAppCallback.headers.location).searchParams.get('facebook_error')).toBe(
+        'facebook_auth_failed',
+      );
+      debugAppId = 'e2e-facebook-app-id';
+
+      // 11. Authorization-code exchange failures surface as a generic Facebook error.
+      tokenExchangeError = 'Code has expired';
+      const expiredCodeStart = await startFlow();
+      const expiredCodeCallback = await callbackWith({
+        code: 'valid-facebook-code',
+        state: expiredCodeStart.state,
+      });
+      expect(new URL(expiredCodeCallback.headers.location).searchParams.get('facebook_error')).toBe(
+        'facebook_auth_failed',
+      );
+      tokenExchangeError = null;
+
+      // 12. Unconfigured server redirects to the SPA with a not_configured marker.
+      delete process.env.FACEBOOK_APP_ID;
+      const unconfiguredStart = await request(app.getHttpServer())
+        .get('/api/v1/auth/facebook/start')
+        .expect(302);
+      expect(
+        new URL(unconfiguredStart.headers.location).searchParams.get('facebook_error'),
+      ).toBe('not_configured');
+      const unconfiguredCallback = await callbackWith({
+        code: 'valid-facebook-code',
+        state: 'any-state',
+      });
+      expect(
+        new URL(unconfiguredCallback.headers.location).searchParams.get('facebook_error'),
+      ).toBe('not_configured');
+    } finally {
+      fetchSpy.mockRestore();
+      for (const key of envKeys) {
+        const value = previousEnv[key];
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
+  });
+
+  it('payment workflow: bKash failure/retry, idempotent verification, COD and duplicate transaction protection', async () => {
+    const server = app.getHttpServer();
+    const stockOf = async () => {
+      const row = await db.one(
+        "SELECT on_hand, reserved FROM inventory WHERE variant_id = 'var-1' AND outlet_id = 'out-dhanmondi'",
+      );
+      return { onHand: Number(row.on_hand), reserved: Number(row.reserved) };
+    };
+    const checkout = async (paymentMethod: 'BKASH' | 'COD' | 'SSLCOMMERZ', quantity = 1) => {
+      const res = await request(server)
+        .post('/api/v1/checkout')
+        .set('Idempotency-Key', `pay-e2e-${randomUUID()}`)
+        .send({
+          outletId: 'out-dhanmondi',
+          items: [{ sku: 'PAN-JAM-NVY-M', quantity }],
+          paymentMethod,
+          deliveryZoneId: 'zone-dhaka',
+          shippingAddress: {
+            name: 'Payment E2E Buyer',
+            phone: '01712345678',
+            division: 'Dhaka',
+            district: 'Dhaka',
+            upazila: 'Dhanmondi',
+            streetAddress: 'House 7, Road 2',
+          },
+        })
+        .expect(201);
+      return res.body as {
+        order: {
+          id: string;
+          status: string;
+          paymentStatus: string;
+          paymentMethod: string;
+          grandTotalPoisha: number;
+        };
+        paymentAttempt?: { id: string; status: string; method: string; amountPoisha: number };
+      };
+    };
+
+    // --- bKash order: checkout holds stock without deducting it. ---
+    const base = await stockOf();
+    const order1 = await checkout('BKASH', 1);
+    expect(order1.order.status).toBe('PENDING_PAYMENT');
+    expect(order1.order.paymentStatus).toBe('UNPAID');
+    expect(order1.order.paymentMethod).toBe('BKASH');
+    expect(order1.paymentAttempt?.status).toBe('INITIATED');
+    expect(order1.paymentAttempt?.amountPoisha).toBe(order1.order.grandTotalPoisha);
+    const attempt1Id = order1.paymentAttempt!.id;
+    const afterCheckout = await stockOf();
+    expect(afterCheckout).toEqual({ onHand: base.onHand, reserved: base.reserved + 1 });
+
+    // Payment initiation returns the (sandbox) gateway redirect details.
+    const initiated = await request(server)
+      .post('/api/v1/payments/initiate')
+      .send({ orderId: order1.order.id })
+      .expect(201);
+    expect(initiated.body.paymentAttemptId).toBe(attempt1Id);
+    expect(initiated.body.gatewayPaymentId).toMatch(/^GW-/);
+    expect(initiated.body.redirectUrl).toContain('sandbox.gateway.alpona.example/pay/');
+    const initiatedRow = await db.one('SELECT * FROM payment_attempts WHERE id = $1', [attempt1Id]);
+    expect(initiatedRow.status).toBe('PENDING_GATEWAY');
+
+    // Guard rails: wrong order / amount are rejected without touching the attempt.
+    await request(server)
+      .post('/api/v1/payments/verify')
+      .send({ paymentAttemptId: attempt1Id, orderId: 'ord-not-this-one', outcome: 'success' })
+      .expect(400);
+    await request(server)
+      .post('/api/v1/payments/verify')
+      .send({
+        paymentAttemptId: attempt1Id,
+        orderId: order1.order.id,
+        amountPoisha: order1.order.grandTotalPoisha + 1,
+        outcome: 'success',
+      })
+      .expect(400);
+    await request(server).post('/api/v1/payments/verify').send({}).expect(400);
+    await request(server).post('/api/v1/payments/initiate').send({}).expect(400);
+    await request(server)
+      .post('/api/v1/payments/initiate')
+      .send({ orderId: 'ord-missing' })
+      .expect(404);
+
+    // Failed wallet payment: attempt FAILED, order stays pending, stock still held.
+    const failed = await request(server)
+      .post('/api/v1/payments/verify')
+      .send({ paymentAttemptId: attempt1Id, outcome: 'insufficient_balance' })
+      .expect(201);
+    expect(failed.body.status).toBe('FAILED');
+    expect(failed.body.reason).toBe('insufficient_balance');
+    expect(failed.body.trxId).toBeNull();
+    expect(failed.body.order.paymentStatus).toBe('UNPAID');
+    const failedRow = await db.one('SELECT * FROM payment_attempts WHERE id = $1', [attempt1Id]);
+    expect(failedRow.status).toBe('FAILED');
+    expect(failedRow.trx_id).toBeNull();
+    expect(await stockOf()).toEqual(afterCheckout);
+
+    // Retry creates a fresh attempt and cancels the failed/pending ones.
+    const retried = await request(server)
+      .post('/api/v1/payments/retry')
+      .send({ orderId: order1.order.id, paymentMethod: 'BKASH' })
+      .expect(201);
+    const attempt2Id = retried.body.attempt.id as string;
+    expect(attempt2Id).not.toBe(attempt1Id);
+    expect(retried.body.attempt.status).toBe('INITIATED');
+    expect(retried.body.order.paymentMethod).toBe('BKASH');
+    const oldAttempt = await db.one('SELECT status FROM payment_attempts WHERE id = $1', [attempt1Id]);
+    // The failed attempt stays in the history as FAILED; only open attempts are cancelled on retry.
+    expect(oldAttempt.status).toBe('FAILED');
+    expect(await stockOf()).toEqual(afterCheckout);
+
+    const reinitiated = await request(server)
+      .post('/api/v1/payments/initiate')
+      .send({ orderId: order1.order.id })
+      .expect(201);
+    expect(reinitiated.body.paymentAttemptId).toBe(attempt2Id);
+    expect(reinitiated.body.gatewayPaymentId).toMatch(/^GW-/);
+
+    // Successful verification: PAID + CONFIRMED, reservation committed into a stock deduction.
+    const trxId = `TRX-E2E-${randomUUID().slice(0, 8)}`;
+    const paid = await request(server)
+      .post('/api/v1/payments/verify')
+      .send({ paymentAttemptId: attempt2Id, trxId, outcome: 'success' })
+      .expect(201);
+    expect(paid.body.status).toBe('PAID');
+    expect(paid.body.trxId).toBe(trxId);
+    expect(paid.body.order.status).toBe('CONFIRMED');
+    expect(paid.body.order.paymentStatus).toBe('PAID');
+    const orderRow = await db.one('SELECT status, payment_status FROM orders WHERE id = $1', [order1.order.id]);
+    expect(orderRow).toMatchObject({ status: 'CONFIRMED', payment_status: 'PAID' });
+    const reservationRow = await db.one(
+      'SELECT status FROM stock_reservations WHERE order_id = $1 ORDER BY id DESC LIMIT 1',
+      [order1.order.id],
+    );
+    expect(reservationRow.status).toBe('COMMITTED');
+    const afterPaid = await stockOf();
+    expect(afterPaid).toEqual({ onHand: base.onHand - 1, reserved: base.reserved });
+    const movementsAfterPaid = await db.rows(
+      "SELECT delta, reason FROM stock_movements WHERE reference_id = $1 AND reason = 'ORDER_DEDUCT'",
+      [order1.order.id],
+    );
+    expect(movementsAfterPaid).toHaveLength(1);
+    expect(Number(movementsAfterPaid[0].delta)).toBe(-1);
+
+    // Replaying verification is idempotent: no second stock deduction.
+    const replay = await request(server)
+      .post('/api/v1/payments/verify')
+      .send({ paymentAttemptId: attempt2Id, trxId, outcome: 'success' })
+      .expect(201);
+    expect(replay.body.status).toBe('PAID');
+    expect(replay.body.trxId).toBe(trxId);
+    expect(await stockOf()).toEqual(afterPaid);
+    const movementsAfterReplay = await db.rows(
+      "SELECT id FROM stock_movements WHERE reference_id = $1 AND reason = 'ORDER_DEDUCT'",
+      [order1.order.id],
+    );
+    expect(movementsAfterReplay).toHaveLength(1);
+
+    // A second order cannot reuse the same gateway transaction id.
+    const order2 = await checkout('BKASH', 1);
+    await request(server)
+      .post('/api/v1/payments/initiate')
+      .send({ orderId: order2.order.id })
+      .expect(201);
+    await request(server)
+      .post('/api/v1/payments/verify')
+      .send({ paymentAttemptId: order2.paymentAttempt!.id, trxId, outcome: 'success' })
+      .expect(400);
+    const order2Row = await db.one('SELECT status, payment_status FROM orders WHERE id = $1', [order2.order.id]);
+    expect(order2Row).toMatchObject({ status: 'PENDING_PAYMENT', payment_status: 'UNPAID' });
+
+    // Paid orders cannot be retried.
+    await request(server)
+      .post('/api/v1/payments/retry')
+      .send({ orderId: order1.order.id, paymentMethod: 'BKASH' })
+      .expect(400);
+
+    // --- Direct Cash on Delivery checkout: confirmed immediately, stock deducted. ---
+    const beforeCod = await stockOf();
+    const cod = await checkout('COD', 1);
+    expect(cod.order.status).toBe('CONFIRMED');
+    expect(cod.order.paymentStatus).toBe('UNPAID');
+    expect(cod.order.paymentMethod).toBe('COD');
+    expect(cod.paymentAttempt).toBeUndefined();
+    expect(await stockOf()).toEqual({
+      onHand: beforeCod.onHand - 1,
+      reserved: beforeCod.reserved,
+    });
+    const codAttempts = await db.rows('SELECT id FROM payment_attempts WHERE order_id = $1', [
+      cod.order.id,
+    ]);
+    expect(codAttempts).toHaveLength(0);
+
+    // --- Switching an unpaid online order to COD converts its reservation. ---
+    const beforeSwitch = await stockOf();
+    const onlineForCod = await checkout('BKASH', 2);
+    expect((await stockOf()).reserved).toBe(beforeSwitch.reserved + 2);
+    const switched = await request(server)
+      .post('/api/v1/payments/retry')
+      .send({ orderId: onlineForCod.order.id, paymentMethod: 'COD' })
+      .expect(201);
+    expect(switched.body.attempt).toBeNull();
+    expect(switched.body.order.paymentMethod).toBe('COD');
+    expect(switched.body.order.paymentStatus).toBe('UNPAID');
+    expect(switched.body.order.status).toBe('CONFIRMED');
+    expect(await stockOf()).toEqual({
+      onHand: beforeSwitch.onHand - 2,
+      reserved: beforeSwitch.reserved,
+    });
+    const switchedMovements = await db.rows(
+      "SELECT delta FROM stock_movements WHERE reference_id = $1 AND reason = 'ORDER_DEDUCT'",
+      [onlineForCod.order.id],
+    );
+    expect(switchedMovements).toHaveLength(1);
+    expect(Number(switchedMovements[0].delta)).toBe(-2);
+    const cancelledAttempt = await db.one('SELECT status FROM payment_attempts WHERE id = $1', [
+      onlineForCod.paymentAttempt!.id,
+    ]);
+    expect(cancelledAttempt.status).toBe('CANCELLED');
+
+    // Unsupported retry method is rejected by DTO validation.
+    await request(server)
+      .post('/api/v1/payments/retry')
+      .send({ orderId: cod.order.id, paymentMethod: 'PAYPAL' })
+      .expect(400);
+  });
+
+  it('payment workflow: SSLCommerz gateway initiation, webhook validation and redirect outcomes', async () => {
+    const server = app.getHttpServer();
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const stockOf = async () => {
+      const row = await db.one(
+        "SELECT on_hand, reserved FROM inventory WHERE variant_id = 'var-1' AND outlet_id = 'out-dhanmondi'",
+      );
+      return { onHand: Number(row.on_hand), reserved: Number(row.reserved) };
+    };
+
+    const base = await stockOf();
+    const checkout = await request(server)
+      .post('/api/v1/checkout')
+      .set('Idempotency-Key', `ssl-e2e-${randomUUID()}`)
+      .send({
+        outletId: 'out-dhanmondi',
+        items: [{ sku: 'PAN-JAM-NVY-M', quantity: 1 }],
+        paymentMethod: 'SSLCOMMERZ',
+        deliveryZoneId: 'zone-dhaka',
+        shippingAddress: {
+          name: 'SSLCommerz E2E Buyer',
+          phone: '01712345678',
+          division: 'Dhaka',
+          district: 'Dhaka',
+          upazila: 'Dhanmondi',
+          streetAddress: 'House 9, Road 3',
+        },
+      })
+      .expect(201);
+    const order = checkout.body.order as {
+      id: string;
+      status: string;
+      paymentStatus: string;
+      grandTotalPoisha: number;
+    };
+    const attemptId = checkout.body.paymentAttempt.id as string;
+    expect(order.status).toBe('PENDING_PAYMENT');
+    expect(checkout.body.paymentAttempt.method).toBe('SSLCOMMERZ');
+
+    let validationAmount = (order.grandTotalPoisha / 100).toFixed(2);
+    let validationStatus = 'VALID';
+    let processedTranId = attemptId;
+    let initiateCalls = 0;
+    let validateCalls = 0;
+
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        if (url === 'https://sandbox.sslcommerz.com/gwprocess/v4/api.php') {
+          initiateCalls += 1;
+          const body = String(init?.body ?? '');
+          expect(body).toContain(`tran_id=${attemptId}`);
+          expect(body).toContain(`total_amount=${(order.grandTotalPoisha / 100).toFixed(2)}`);
+          expect(body).toContain('store_id=');
+          expect(body).toContain('cus_phone=01712345678');
+          expect(body).toContain('success_url=');
+          return json({
+            status: 'SUCCESS',
+            GatewayPageURL: 'https://sandbox.sslcommerz.com/EasyCheckOut/test-e2e-session',
+            sessionkey: 'e2e-session-key-001',
+          });
+        }
+        if (url.startsWith('https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php')) {
+          validateCalls += 1;
+          const parsed = new URL(url);
+          expect(parsed.searchParams.get('store_id')).toBeTruthy();
+          expect(parsed.searchParams.get('store_passwd')).toBeTruthy();
+          expect(parsed.searchParams.get('val_id')).toBe('val-e2e-001');
+          return json({
+            status: validationStatus,
+            tran_id: processedTranId,
+            amount: validationAmount,
+            currency: 'BDT',
+            bank_tran_id: 'BANK-E2E-001',
+            val_id: 'val-e2e-001',
+          });
+        }
+        throw new Error(`Unexpected fetch during SSLCommerz e2e test: ${url}`);
+      });
+
+    try {
+      // Initiate calls the sandbox gateway process API and stores the session key.
+      const initiated = await request(server)
+        .post('/api/v1/payments/initiate')
+        .send({ orderId: order.id })
+        .expect(201);
+      expect(initiateCalls).toBe(1);
+      expect(initiated.body).toEqual({
+        paymentAttemptId: attemptId,
+        gatewayPaymentId: 'e2e-session-key-001',
+        redirectUrl: 'https://sandbox.sslcommerz.com/EasyCheckOut/test-e2e-session',
+      });
+      const attemptRow = await db.one('SELECT * FROM payment_attempts WHERE id = $1', [attemptId]);
+      expect(attemptRow.status).toBe('PENDING_GATEWAY');
+      expect(attemptRow.gateway_payment_id).toBe('e2e-session-key-001');
+
+      // Webhook validation guards.
+      await request(server).post('/api/v1/webhooks/sslcommerz').send({}).expect(400);
+
+      validationAmount = '1.00';
+      await request(server)
+        .post('/api/v1/webhooks/sslcommerz')
+        .send({ val_id: 'val-e2e-001' })
+        .expect(400);
+      validationAmount = (order.grandTotalPoisha / 100).toFixed(2);
+
+      validationStatus = 'INVALID';
+      await request(server)
+        .post('/api/v1/webhooks/sslcommerz')
+        .send({ val_id: 'val-e2e-001' })
+        .expect(400);
+      validationStatus = 'VALID';
+
+      // A webhook for an unknown transaction id is rejected.
+      processedTranId = 'pay-unknown';
+      await request(server)
+        .post('/api/v1/webhooks/sslcommerz')
+        .send({ val_id: 'val-e2e-001' })
+        .expect(404);
+      processedTranId = attemptId;
+
+      // None of the rejected webhooks changed the order.
+      const unpaid = await db.one('SELECT status, payment_status FROM orders WHERE id = $1', [order.id]);
+      expect(unpaid).toMatchObject({ status: 'PENDING_PAYMENT', payment_status: 'UNPAID' });
+      expect(await stockOf()).toEqual({ onHand: base.onHand, reserved: base.reserved + 1 });
+
+      // Valid webhook: validates with SSLCommerz, marks PAID/CONFIRMED and deducts stock.
+      const webhook = await request(server)
+        .post('/api/v1/webhooks/sslcommerz')
+        .send({ val_id: 'val-e2e-001' })
+        .expect(201);
+      expect(webhook.body.status).toBe('PAID');
+      expect(webhook.body.orderId).toBe(order.id);
+      expect(webhook.body.trxId).toBe('BANK-E2E-001');
+      const paid = await db.one('SELECT status, payment_status FROM orders WHERE id = $1', [order.id]);
+      expect(paid).toMatchObject({ status: 'CONFIRMED', payment_status: 'PAID' });
+      expect(await stockOf()).toEqual({ onHand: base.onHand - 1, reserved: base.reserved });
+      const paidAttempt = await db.one('SELECT status, trx_id FROM payment_attempts WHERE id = $1', [attemptId]);
+      expect(paidAttempt).toMatchObject({ status: 'PAID', trx_id: 'BANK-E2E-001' });
+
+      // Browser redirect outcomes sent back to the SPA checkout.
+      const success = await request(server)
+        .get('/api/v1/payments/sslcommerz/success')
+        .query({ val_id: 'val-e2e-001' })
+        .expect(302);
+      const successUrl = new URL(success.headers.location);
+      expect(successUrl.origin).toBe('http://localhost:3001');
+      expect(successUrl.pathname).toBe('/checkout');
+      expect(successUrl.searchParams.get('payment')).toBe('success');
+      expect(successUrl.searchParams.get('orderId')).toBe(order.id);
+
+      const pending = await request(server)
+        .get('/api/v1/payments/sslcommerz/success')
+        .expect(302);
+      const pendingUrl = new URL(pending.headers.location);
+      expect(pendingUrl.searchParams.get('payment')).toBe('pending');
+
+      for (const outcome of ['fail', 'cancel'] as const) {
+        const res = await request(server)
+          .get(`/api/v1/payments/sslcommerz/${outcome}`)
+          .expect(302);
+        const url = new URL(res.headers.location);
+        expect(url.pathname).toBe('/checkout');
+        expect(url.searchParams.get('payment')).toBe(outcome);
+      }
+
+      // The redirect replay uses the idempotent path: stock is not deducted twice.
+      expect(await stockOf()).toEqual({ onHand: base.onHand - 1, reserved: base.reserved });
+      expect(validateCalls).toBeGreaterThanOrEqual(2);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
