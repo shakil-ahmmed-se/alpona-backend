@@ -13,12 +13,7 @@ import {
   CONTACT_MESSAGE_STATUSES,
   type ContactMessageStatus,
 } from '../../db/database.types';
-import {
-  jsonArray,
-  mapContactMessage,
-  num,
-  toIso,
-} from '../../db/mappers';
+import { jsonArray, mapContactMessage, num, toIso } from '../../db/mappers';
 import { assertCan, type AuthContext } from '../auth/auth.types';
 import type {
   AssignContactMessageDto,
@@ -95,7 +90,9 @@ export class ContactService {
         [dto.branchId],
       );
       if (!outlet) {
-        throw new BadRequestException('Selected branch does not exist or is inactive');
+        throw new BadRequestException(
+          'Selected branch does not exist or is inactive',
+        );
       }
       branchId = outlet.id;
     }
@@ -151,14 +148,21 @@ export class ContactService {
     assertCan(auth, 'contact:read');
 
     const status = q.status?.trim().toUpperCase();
-    if (status && status !== 'ALL' && !CONTACT_MESSAGE_STATUSES.includes(status as ContactMessageStatus)) {
+    if (
+      status &&
+      status !== 'ALL' &&
+      !CONTACT_MESSAGE_STATUSES.includes(status as ContactMessageStatus)
+    ) {
       throw new BadRequestException(
         `status must be one of: ${CONTACT_MESSAGE_STATUSES.join(', ')}`,
       );
     }
 
     const page = Math.max(1, q.page ?? 1);
-    const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, q.pageSize ?? DEFAULT_PAGE_SIZE));
+    const pageSize = Math.min(
+      MAX_PAGE_SIZE,
+      Math.max(1, q.pageSize ?? DEFAULT_PAGE_SIZE),
+    );
 
     const scoped = this.buildFilters(auth, q, false);
     const filtered = this.buildFilters(auth, q, true);
@@ -220,7 +224,11 @@ export class ContactService {
     return mapContactMessage(row);
   }
 
-  async updateStatus(auth: AuthContext, id: string, status: ContactMessageStatus) {
+  async updateStatus(
+    auth: AuthContext,
+    id: string,
+    status: ContactMessageStatus,
+  ) {
     assertCan(auth, 'contact:update');
     if (!CONTACT_MESSAGE_STATUSES.includes(status)) {
       throw new BadRequestException(
@@ -258,7 +266,9 @@ export class ContactService {
         [targetId],
       );
       if (!userRow || !userRow.is_active) {
-        throw new BadRequestException('Assignee must be an active staff member');
+        throw new BadRequestException(
+          'Assignee must be an active staff member',
+        );
       }
       const assigneeOutlets = jsonArray<string>(userRow.outlet_ids);
       const messageBranch = (row.branch_id as string | null) ?? null;
@@ -271,7 +281,9 @@ export class ContactService {
         const sharesScope =
           assigneeOutlets.length === 0
             ? false
-            : assigneeOutlets.some((outletId) => auth.outletIds.includes(outletId));
+            : assigneeOutlets.some((outletId) =>
+                auth.outletIds.includes(outletId),
+              );
         if (!sharesScope) {
           throw new BadRequestException(
             'Assignee must belong to your branch scope',
@@ -457,10 +469,15 @@ export class ContactService {
    * non-admin may read messages in their branch scope, plus any message
    * explicitly assigned to them (e.g. a global message routed by an admin).
    */
-  private assertMessageAccess(auth: AuthContext, row: Record<string, any>): void {
+  private assertMessageAccess(
+    auth: AuthContext,
+    row: Record<string, any>,
+  ): void {
     if (auth.role === 'admin') return;
     const branchId = (row.branch_id as string | null) ?? null;
-    const inBranchScope = Boolean(branchId && auth.outletIds.includes(branchId));
+    const inBranchScope = Boolean(
+      branchId && auth.outletIds.includes(branchId),
+    );
     const assignedToMe = row.assigned_to === auth.userId;
     if (!inBranchScope && !assignedToMe) {
       throw new ForbiddenException(

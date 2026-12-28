@@ -14,9 +14,13 @@ export class WishlistService {
     );
     if (wishRows.length === 0) return [];
 
-    const productIds = [...new Set(wishRows.map((w) => w.product_id as string))];
+    const productIds = [
+      ...new Set(wishRows.map((w) => w.product_id as string)),
+    ];
     const [productRows, variantRows, inventoryRows] = await Promise.all([
-      this.db.rows('SELECT * FROM products WHERE id = ANY($1::text[])', [productIds]),
+      this.db.rows('SELECT * FROM products WHERE id = ANY($1::text[])', [
+        productIds,
+      ]),
       this.db.rows(
         'SELECT * FROM product_variants WHERE product_id = ANY($1::text[]) ORDER BY sku',
         [productIds],
@@ -29,8 +33,13 @@ export class WishlistService {
       ),
     ]);
 
-    const products = new Map(productRows.map((r) => [r.id as string, mapProduct(r)]));
-    const variantsByProduct = new Map<string, ReturnType<typeof mapVariant>[]>();
+    const products = new Map(
+      productRows.map((r) => [r.id as string, mapProduct(r)]),
+    );
+    const variantsByProduct = new Map<
+      string,
+      ReturnType<typeof mapVariant>[]
+    >();
     for (const row of variantRows) {
       const variant = mapVariant(row);
       const list = variantsByProduct.get(variant.productId) ?? [];
@@ -87,9 +96,14 @@ export class WishlistService {
        VALUES ($1, $2, $3, $4)
        ON CONFLICT (user_id, product_id) DO UPDATE SET user_id = EXCLUDED.user_id
        RETURNING *`,
-      [`wl-${randomUUID().slice(0, 8)}`, userId, productId, new Date().toISOString()],
+      [
+        `wl-${randomUUID().slice(0, 8)}`,
+        userId,
+        productId,
+        new Date().toISOString(),
+      ],
     );
-    return mapWishlist(row!);
+    return mapWishlist(row);
   }
 
   async remove(userId: string, productId: string) {

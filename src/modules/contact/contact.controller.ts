@@ -47,7 +47,10 @@ export class ContactController {
 
   @RequirePermission('contact:read')
   @Get('contact-messages')
-  list(@CurrentUser() auth: AuthContext, @Query() query: ListContactMessagesQueryDto) {
+  list(
+    @CurrentUser() auth: AuthContext,
+    @Query() query: ListContactMessagesQueryDto,
+  ) {
     return this.contact.list(auth, query);
   }
 

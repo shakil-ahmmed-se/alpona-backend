@@ -74,13 +74,24 @@ export function buildFacebookAuthorizeUrl(params: {
  * Facebook's `appsecret_proof`: HMAC-SHA256 of the access token keyed with the
  * app secret, proving Graph API calls originate from our server.
  */
-export function computeAppSecretProof(accessToken: string, appSecret: string): string {
+export function computeAppSecretProof(
+  accessToken: string,
+  appSecret: string,
+): string {
   return createHmac('sha256', appSecret).update(accessToken).digest('hex');
 }
 
-function describeTokenError(payload: FacebookTokenPayload, status: number): string {
-  if (typeof payload.error === 'string' && payload.error.trim()) return payload.error;
-  if (payload.error && typeof payload.error === 'object' && payload.error.message) {
+function describeTokenError(
+  payload: FacebookTokenPayload,
+  status: number,
+): string {
+  if (typeof payload.error === 'string' && payload.error.trim())
+    return payload.error;
+  if (
+    payload.error &&
+    typeof payload.error === 'object' &&
+    payload.error.message
+  ) {
     return payload.error.message;
   }
   return payload.error_message || `HTTP ${status}`;
@@ -122,7 +133,8 @@ export async function exchangeFacebookAuthCode(params: {
   }
   return {
     accessToken: payload.access_token,
-    tokenType: typeof payload.token_type === 'string' ? payload.token_type : undefined,
+    tokenType:
+      typeof payload.token_type === 'string' ? payload.token_type : undefined,
   };
 }
 
@@ -194,19 +206,27 @@ export async function fetchFacebookProfile(params: {
   const query = new URLSearchParams({
     fields: 'id,name,email',
     access_token: params.accessToken,
-    appsecret_proof: computeAppSecretProof(params.accessToken, params.appSecret),
+    appsecret_proof: computeAppSecretProof(
+      params.accessToken,
+      params.appSecret,
+    ),
   });
 
   let res: Response;
   try {
-    res = await fetchImpl(`${FACEBOOK_GRAPH_ENDPOINT}/${version}/me?${query.toString()}`, {
-      signal: AbortSignal.timeout(8000),
-    });
+    res = await fetchImpl(
+      `${FACEBOOK_GRAPH_ENDPOINT}/${version}/me?${query.toString()}`,
+      {
+        signal: AbortSignal.timeout(8000),
+      },
+    );
   } catch {
     throw new Error('Unable to reach Facebook to load the profile');
   }
 
-  const payload = (await res.json().catch(() => ({}))) as FacebookProfilePayload;
+  const payload = (await res
+    .json()
+    .catch(() => ({}))) as FacebookProfilePayload;
   if (!res.ok || payload.error) {
     throw new Error(
       `Facebook profile request failed: ${payload.error?.message ?? `HTTP ${res.status}`}`,
@@ -219,14 +239,17 @@ export async function fetchFacebookProfile(params: {
   if (params.expectedUserId && id !== params.expectedUserId) {
     throw new Error('Facebook profile does not match the access token');
   }
-  const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+  const email =
+    typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     // Facebook omits `email` when the account has no confirmed email or the
     // user declined the email permission.
     throw new Error('Facebook account has no email');
   }
   const name =
-    typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : undefined;
+    typeof payload.name === 'string' && payload.name.trim()
+      ? payload.name.trim()
+      : undefined;
   return { id, email, name };
 }
 

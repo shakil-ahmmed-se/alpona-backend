@@ -95,7 +95,10 @@ export class InventoryController {
     @Query('threshold') thresholdRaw?: string,
   ) {
     const scope = resolveReadScope(user, outletId);
-    const threshold = Math.max(0, Math.min(1000, Number(thresholdRaw ?? 3) || 3));
+    const threshold = Math.max(
+      0,
+      Math.min(1000, Number(thresholdRaw ?? 3) || 3),
+    );
     const rows = await this.db.rows(
       `SELECT * FROM inventory
        WHERE ($1::text[] IS NULL OR outlet_id = ANY($1::text[]))
@@ -103,7 +106,11 @@ export class InventoryController {
        ORDER BY (on_hand - reserved) ASC, outlet_id, sku`,
       [scope ?? null, threshold],
     );
-    return rows.map((row) => ({ ...mapInventory(row), available: Number(row.on_hand) - Number(row.reserved), threshold }));
+    return rows.map((row) => ({
+      ...mapInventory(row),
+      available: Number(row.on_hand) - Number(row.reserved),
+      threshold,
+    }));
   }
 
   @RequirePermission('inventory:read:outlet')
@@ -159,7 +166,8 @@ export class InventoryController {
          FOR UPDATE`,
         [body.outletId, variantId || null, sku || null],
       );
-      if (!res.rows[0]) throw new NotFoundException('Inventory record not found');
+      if (!res.rows[0])
+        throw new NotFoundException('Inventory record not found');
       const inv = mapInventory(res.rows[0]);
       if (inv.onHand + delta < inv.reserved) {
         throw new BadRequestException(
@@ -230,7 +238,9 @@ export class InventoryController {
       throw new BadRequestException('fromOutletId and toOutletId are required');
     }
     if (body.fromOutletId === body.toOutletId) {
-      throw new BadRequestException('Source and destination outlets must differ');
+      throw new BadRequestException(
+        'Source and destination outlets must differ',
+      );
     }
     assertOutletAccess(user, body.fromOutletId);
 
@@ -247,7 +257,9 @@ export class InventoryController {
     const items: StockTransferItemRecord[] = rawItems.map((item) => {
       const qty = Number(item.qty ?? item.quantity);
       if (!Number.isInteger(qty) || qty <= 0 || qty > 1000) {
-        throw new BadRequestException('Transfer quantity must be a positive integer');
+        throw new BadRequestException(
+          'Transfer quantity must be a positive integer',
+        );
       }
       return {
         variantId: item.variantId ?? '',
@@ -320,7 +332,7 @@ export class InventoryController {
         now,
       ],
     );
-    return mapTransfer(row!);
+    return mapTransfer(row);
   }
 
   @RequirePermission('inventory:transfer:approve')
@@ -335,14 +347,17 @@ export class InventoryController {
         'SELECT * FROM stock_transfers WHERE id = $1 FOR UPDATE',
         [id],
       );
-      if (!transferRes.rows[0]) throw new NotFoundException('Transfer not found');
+      if (!transferRes.rows[0])
+        throw new NotFoundException('Transfer not found');
       const transfer: StockTransfer = mapTransfer(transferRes.rows[0]);
       if (user.role !== 'admin') {
         if (!user.outletIds.includes(transfer.fromOutletId)) {
           assertOutletAccess(user, transfer.fromOutletId);
         }
       }
-      const nextStatus = String(body?.status ?? '').toUpperCase() as TransferStatus;
+      const nextStatus = String(
+        body?.status ?? '',
+      ).toUpperCase() as TransferStatus;
       const allowed = ALLOWED_TRANSFER_TRANSITIONS[transfer.status] ?? [];
       if (!allowed.includes(nextStatus)) {
         throw new BadRequestException(
@@ -390,11 +405,10 @@ export class InventoryController {
              FOR UPDATE`,
             [transfer.fromOutletId, item.variantId, item.sku],
           );
-          const fromInv = fromRes.rows[0] ? mapInventory(fromRes.rows[0]) : undefined;
-          if (
-            !fromInv ||
-            fromInv.onHand - fromInv.reserved < item.quantity
-          ) {
+          const fromInv = fromRes.rows[0]
+            ? mapInventory(fromRes.rows[0])
+            : undefined;
+          if (!fromInv || fromInv.onHand - fromInv.reserved < item.quantity) {
             throw new BadRequestException(
               `Insufficient stock in source outlet for SKU ${item.sku}`,
             );

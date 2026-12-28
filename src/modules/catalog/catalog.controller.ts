@@ -120,13 +120,15 @@ export class CatalogController {
         body.hours || '10:00 AM – 9:00 PM',
       ],
     );
-    return mapOutlet(row!);
+    return mapOutlet(row);
   }
 
   @RequirePermission('settings:outlets:manage')
   @Patch('outlets/:id')
   async updateOutlet(@Param('id') id: string, @Body() body: any) {
-    const existing = await this.db.one('SELECT * FROM outlets WHERE id = $1', [id]);
+    const existing = await this.db.one('SELECT * FROM outlets WHERE id = $1', [
+      id,
+    ]);
     if (!existing) throw new NotFoundException('Outlet not found');
 
     const columnMap: Record<string, string> = {
@@ -156,7 +158,7 @@ export class CatalogController {
       `UPDATE outlets SET ${sets.join(', ')} WHERE id = $${values.length} RETURNING *`,
       values,
     );
-    return mapOutlet(row!);
+    return mapOutlet(row);
   }
 
   @Public()
@@ -186,17 +188,23 @@ export class CatalogController {
         body.nameEn,
         body.nameBn || body.nameEn,
         Math.max(0, Number(body.feePoisha) || 0),
-        Math.max(0, Number(body.freeThresholdPoisha ?? body.freeAbovePoisha ?? 0) || 0),
+        Math.max(
+          0,
+          Number(body.freeThresholdPoisha ?? body.freeAbovePoisha ?? 0) || 0,
+        ),
         body.estimatedDays || '2-4 days',
       ],
     );
-    return mapZone(row!);
+    return mapZone(row);
   }
 
   @RequirePermission('settings:payments:manage')
   @Patch('delivery-zones/:id')
   async updateZone(@Param('id') id: string, @Body() body: any) {
-    const existing = await this.db.one('SELECT * FROM delivery_zones WHERE id = $1', [id]);
+    const existing = await this.db.one(
+      'SELECT * FROM delivery_zones WHERE id = $1',
+      [id],
+    );
     if (!existing) throw new NotFoundException('Delivery zone not found');
 
     const patch: Record<string, unknown> = { ...(body ?? {}) };
@@ -206,7 +214,10 @@ export class CatalogController {
       delete patch.freeAbovePoisha;
     }
     if (patch.freeThresholdPoisha !== undefined) {
-      patch.freeThresholdPoisha = Math.max(0, Number(patch.freeThresholdPoisha) || 0);
+      patch.freeThresholdPoisha = Math.max(
+        0,
+        Number(patch.freeThresholdPoisha) || 0,
+      );
     }
     if (patch.feePoisha !== undefined) {
       patch.feePoisha = Math.max(0, Number(patch.feePoisha) || 0);
@@ -235,7 +246,7 @@ export class CatalogController {
       `UPDATE delivery_zones SET ${sets.join(', ')} WHERE id = $${values.length} RETURNING *`,
       values,
     );
-    return mapZone(row!);
+    return mapZone(row);
   }
 
   @Public()
@@ -249,7 +260,16 @@ export class CatalogController {
 
   @RequirePermission('catalog:update')
   @Post('admin/categories')
-  async createCategory(@Body() body: { slug: string; nameEn: string; nameBn?: string; parentId?: string | null; displayOrder?: number }) {
+  async createCategory(
+    @Body()
+    body: {
+      slug: string;
+      nameEn: string;
+      nameBn?: string;
+      parentId?: string | null;
+      displayOrder?: number;
+    },
+  ) {
     if (!body?.slug || !body?.nameEn) {
       throw new BadRequestException('slug and nameEn are required');
     }
@@ -258,14 +278,23 @@ export class CatalogController {
       `INSERT INTO categories (id, slug, name_en, name_bn, parent_id, display_order, is_active)
        VALUES ($1, $2, $3, $4, $5, $6, TRUE)
        RETURNING *`,
-      [id, body.slug.trim(), body.nameEn.trim(), body.nameBn ?? body.nameEn.trim(), body.parentId ?? null, body.displayOrder ?? 0],
+      [
+        id,
+        body.slug.trim(),
+        body.nameEn.trim(),
+        body.nameBn ?? body.nameEn.trim(),
+        body.parentId ?? null,
+        body.displayOrder ?? 0,
+      ],
     );
     return mapCategory(row);
   }
 
   @RequirePermission('catalog:update')
   @Patch('admin/categories/reorder')
-  async reorderCategories(@Body() body: { items: Array<{ id: string; displayOrder: number }> }) {
+  async reorderCategories(
+    @Body() body: { items: Array<{ id: string; displayOrder: number }> },
+  ) {
     if (!Array.isArray(body?.items)) {
       throw new BadRequestException('items array is required');
     }
@@ -327,7 +356,11 @@ export class CatalogController {
         while (added) {
           added = false;
           for (const c of snap.categories) {
-            if (c.parentId && groupCategoryIds.has(c.parentId) && !groupCategoryIds.has(c.id)) {
+            if (
+              c.parentId &&
+              groupCategoryIds.has(c.parentId) &&
+              !groupCategoryIds.has(c.id)
+            ) {
               groupCategoryIds.add(c.id);
               added = true;
             }
@@ -344,7 +377,11 @@ export class CatalogController {
           while (added) {
             added = false;
             for (const c of snap.categories) {
-              if (c.parentId && familyIds.has(c.parentId) && !familyIds.has(c.id)) {
+              if (
+                c.parentId &&
+                familyIds.has(c.parentId) &&
+                !familyIds.has(c.id)
+              ) {
                 familyIds.add(c.id);
                 added = true;
               }
@@ -445,11 +482,14 @@ export class CatalogController {
       );
     } else if (sort === 'newest') {
       enriched.sort(
-        (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id),
+        (a, b) =>
+          Date.parse(b.createdAt) - Date.parse(a.createdAt) ||
+          b.id.localeCompare(a.id),
       );
     } else if (sort === 'popular') {
       const rank = (p: { tags?: string[] }) =>
-        (p.tags?.includes('bestseller') ? 2 : 0) + (p.tags?.includes('festive') ? 1 : 0);
+        (p.tags?.includes('bestseller') ? 2 : 0) +
+        (p.tags?.includes('festive') ? 1 : 0);
       enriched.sort((a, b) => rank(b) - rank(a));
     }
 
@@ -498,9 +538,7 @@ export class CatalogController {
     @Query('limit') limitRaw?: string,
   ) {
     const snap = await this.loadSnapshot();
-    const product = snap.products.find(
-      (p) => p.isActive && p.slug === slug,
-    );
+    const product = snap.products.find((p) => p.isActive && p.slug === slug);
     if (!product) {
       throw new NotFoundException('Product not found');
     }
@@ -524,15 +562,11 @@ export class CatalogController {
   @Get('products/:slug')
   async getProductBySlug(@Param('slug') slug: string) {
     const snap = await this.loadSnapshot();
-    const product = snap.products.find(
-      (p) => p.isActive && p.slug === slug,
-    );
+    const product = snap.products.find((p) => p.isActive && p.slug === slug);
     if (!product) {
       throw new NotFoundException('Product not found');
     }
-    const rawVariants = snap.variants.filter(
-      (v) => v.productId === product.id,
-    );
+    const rawVariants = snap.variants.filter((v) => v.productId === product.id);
     const variantIds = new Set(rawVariants.map((v) => v.id));
     const inventory = snap.inventory.filter((inv) =>
       variantIds.has(inv.variantId),
@@ -564,7 +598,9 @@ export class CatalogController {
     const now = new Date().toISOString();
     const salePriceRaw = body.discountPricePoisha ?? body.salePricePoisha;
     const salePrice =
-      salePriceRaw !== undefined && salePriceRaw !== null && Number(salePriceRaw) > 0
+      salePriceRaw !== undefined &&
+      salePriceRaw !== null &&
+      Number(salePriceRaw) > 0
         ? Number(salePriceRaw)
         : undefined;
     const productId = `prod-${randomUUID().slice(0, 8)}`;
@@ -590,7 +626,9 @@ export class CatalogController {
       createdAt: now,
     };
 
-    let variantInputs: any[] = Array.isArray(body.variants) ? body.variants : [];
+    let variantInputs: any[] = Array.isArray(body.variants)
+      ? body.variants
+      : [];
     if (variantInputs.length === 0) {
       const colors: any[] = Array.isArray(body.colors) ? body.colors : [];
       const sizes: string[] = Array.isArray(body.sizes) ? body.sizes : [];
@@ -712,7 +750,14 @@ export class CatalogController {
             await client.query(
               `INSERT INTO inventory (id, variant_id, sku, outlet_id, on_hand, reserved, updated_at)
                VALUES ($1,$2,$3,$4,$5,0,$6)`,
-              [record.id, record.variantId, record.sku, record.outletId, record.onHand, now],
+              [
+                record.id,
+                record.variantId,
+                record.sku,
+                record.outletId,
+                record.onHand,
+                now,
+              ],
             );
             await client.query(
               `INSERT INTO stock_movements
@@ -757,7 +802,8 @@ export class CatalogController {
   async createProduct(@Body() body: any) {
     return this.createProductWithVariants({
       ...body,
-      initialStockPerOutlet: body?.initialStockPerOutlet ?? body?.initialStock ?? 0,
+      initialStockPerOutlet:
+        body?.initialStockPerOutlet ?? body?.initialStock ?? 0,
     });
   }
 
@@ -783,11 +829,16 @@ export class CatalogController {
   @RequirePermission('catalog:update')
   @Patch('products/:id')
   async updateProduct(@Param('id') id: string, @Body() body: any) {
-    const existing = await this.db.one('SELECT * FROM products WHERE id = $1', [id]);
+    const existing = await this.db.one('SELECT * FROM products WHERE id = $1', [
+      id,
+    ]);
     if (!existing) throw new NotFoundException('Product not found');
 
     const patch: Record<string, unknown> = { ...(body ?? {}) };
-    if (patch.discountPricePoisha !== undefined && patch.salePricePoisha === undefined) {
+    if (
+      patch.discountPricePoisha !== undefined &&
+      patch.salePricePoisha === undefined
+    ) {
       patch.salePricePoisha = patch.discountPricePoisha;
     }
     if (patch.isPublished !== undefined && patch.isActive === undefined) {
@@ -821,7 +872,9 @@ export class CatalogController {
               ? null
               : patch[key],
         );
-        const placeholder = spec.json ? `$${values.length}::jsonb` : `$${values.length}`;
+        const placeholder = spec.json
+          ? `$${values.length}::jsonb`
+          : `$${values.length}`;
         sets.push(`${spec.column} = ${placeholder}`);
       }
     }
@@ -831,6 +884,6 @@ export class CatalogController {
       `UPDATE products SET ${sets.join(', ')} WHERE id = $${values.length} RETURNING *`,
       values,
     );
-    return this.sanitizeProduct(mapProduct(row!));
+    return this.sanitizeProduct(mapProduct(row));
   }
 }

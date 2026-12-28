@@ -21,8 +21,8 @@ describe('AppController', () => {
   });
 
   describe('health', () => {
-    it('should return ok with a timestamp', () => {
-      const result = appController.health();
+    it('should return ok with a timestamp', async () => {
+      const result = await appController.health();
       expect(result.status).toBe('ok');
       expect(typeof result.timestamp).toBe('string');
     });

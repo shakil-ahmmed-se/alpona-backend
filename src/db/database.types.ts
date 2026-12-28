@@ -12,12 +12,7 @@ export type OrderStatus =
 
 export type PaymentMethod = 'BKASH' | 'SSLCOMMERZ' | 'COD';
 export type PaymentAttemptStatus =
-  | 'INITIATED'
-  | 'PENDING_GATEWAY'
-  | 'PAID'
-  | 'FAILED'
-  | 'CANCELLED'
-  | 'EXPIRED';
+  'INITIATED' | 'PENDING_GATEWAY' | 'PAID' | 'FAILED' | 'CANCELLED' | 'EXPIRED';
 
 export type TransferStatus =
   | 'REQUESTED'
@@ -214,7 +209,8 @@ export interface Order {
   channel: 'WEB' | 'POS' | 'SOCIAL';
   status: OrderStatus;
   paymentMethod: PaymentMethod;
-  paymentStatus: 'UNPAID' | 'PAID' | 'REFUNDED' | 'PARTIAL' | 'CANCELLED' | 'EXPIRED';
+  paymentStatus:
+    'UNPAID' | 'PAID' | 'REFUNDED' | 'PARTIAL' | 'CANCELLED' | 'EXPIRED';
   subtotalPoisha: number;
   discountPoisha: number;
   vatPoisha: number;

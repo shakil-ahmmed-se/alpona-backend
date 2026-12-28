@@ -2,7 +2,8 @@ import 'dotenv/config';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
-import { json, urlencoded } from 'express';
+import { json, urlencoded, raw, static as serveStatic } from 'express';
+import { mediaDirectory } from './common/storage/media-storage';
 import { AppModule } from './app.module';
 import { validateRuntimeConfiguration } from './common/utils/env-validation.util';
 
@@ -21,13 +22,29 @@ async function bootstrap() {
     res.redirect(307, `/api/v1/auth/facebook/callback${search}`);
   });
   app.use(helmet());
+  app.use(
+    '/uploads',
+    serveStatic(mediaDirectory(), {
+      setHeaders: (res) =>
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin'),
+    }),
+  );
+  app.use(
+    '/api/v1/admin/media',
+    raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '5mb' }),
+  );
   app.use(json({ limit: '10mb' }));
   app.use(urlencoded({ extended: true, limit: '10mb' }));
   app.useGlobalPipes(
-    new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: true,
+    }),
   );
   const frontendOrigin =
-    process.env.FRONTEND_ORIGIN || 'http://localhost:3001,http://localhost:3000';
+    process.env.FRONTEND_ORIGIN ||
+    'http://localhost:3001,http://localhost:3000';
   const allowedOrigins = frontendOrigin
     .split(',')
     .map((o) => o.trim())

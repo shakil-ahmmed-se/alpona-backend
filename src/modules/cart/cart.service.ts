@@ -27,7 +27,10 @@ const PICKUP_ZONE_ID = 'zone-pickup';
 export class CartService {
   constructor(private readonly db: DatabaseService) {}
 
-  async validateCart(input: ValidateCartInput, executor: Executor = this.db.pool) {
+  async validateCart(
+    input: ValidateCartInput,
+    executor: Executor = this.db.pool,
+  ) {
     if (!input.items || input.items.length === 0) {
       throw new BadRequestException('Cart cannot be empty');
     }
@@ -87,7 +90,10 @@ export class CartService {
             executor,
           )
         : [];
-    const inventoryByVariant = new Map<string, { on_hand: number; reserved: number }>();
+    const inventoryByVariant = new Map<
+      string,
+      { on_hand: number; reserved: number }
+    >();
     for (const row of inventoryRows) {
       inventoryByVariant.set(row.variant_id, row);
     }
@@ -107,11 +113,15 @@ export class CartService {
         throw new BadRequestException(`Unknown SKU: ${item.sku}`);
       }
       if (!variant.product_is_active) {
-        throw new BadRequestException(`Product unavailable for SKU ${item.sku}`);
+        throw new BadRequestException(
+          `Product unavailable for SKU ${item.sku}`,
+        );
       }
 
       const inv = inventoryByVariant.get(variant.variant_id);
-      const available = inv ? Math.max(0, Number(inv.on_hand) - Number(inv.reserved)) : 0;
+      const available = inv
+        ? Math.max(0, Number(inv.on_hand) - Number(inv.reserved))
+        : 0;
       if (available < item.quantity) {
         throw new BadRequestException(
           `Insufficient stock for ${item.sku} at ${outlet.nameEn}. Available: ${available}`,
@@ -119,7 +129,8 @@ export class CartService {
       }
 
       let unitPricePoisha =
-        variant.sale_price_poisha !== null && variant.sale_price_poisha !== undefined
+        variant.sale_price_poisha !== null &&
+        variant.sale_price_poisha !== undefined
           ? Number(variant.sale_price_poisha)
           : Number(variant.price_poisha);
       const flash = activeFlashSales.find((fs) =>
@@ -202,7 +213,8 @@ export class CartService {
       }
       const zone = mapZone(zoneRow);
       deliveryFeePoisha =
-        zone.freeThresholdPoisha > 0 && subtotalPoisha >= zone.freeThresholdPoisha
+        zone.freeThresholdPoisha > 0 &&
+        subtotalPoisha >= zone.freeThresholdPoisha
           ? 0
           : zone.feePoisha;
     }

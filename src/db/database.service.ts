@@ -150,7 +150,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
    * Transaction holding the global inventory advisory lock. Serializes stock
    * reservation, deduction, transfer and expiry operations across workers.
    */
-  async withInventoryLock<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  async withInventoryLock<T>(
+    fn: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
     return this.tx(async (client) => {
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtext('alpona:inventory'))",
@@ -159,7 +161,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  async getSettings(executor: Executor = this.pool): Promise<Record<string, unknown>> {
+  async getSettings(
+    executor: Executor = this.pool,
+  ): Promise<Record<string, unknown>> {
     const row = await this.one<{ value: Record<string, unknown> }>(
       'SELECT value FROM platform_settings WHERE key = $1',
       [SETTINGS_KEY],

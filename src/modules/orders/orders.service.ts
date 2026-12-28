@@ -71,7 +71,9 @@ const ALLOWED_COURIER_PARTNERS = ['pathao', 'steadfast', 'redx', 'self_pickup'];
 const ALLOWED_PAYMENT_METHODS: PaymentMethod[] = ['BKASH', 'SSLCOMMERZ', 'COD'];
 
 function normalizeOrderStatus(raw: string | undefined): OrderStatus {
-  const key = String(raw ?? '').trim().toLowerCase();
+  const key = String(raw ?? '')
+    .trim()
+    .toLowerCase();
   const status = ORDER_STATUS_ALIASES[key];
   if (!status) {
     throw new BadRequestException(`Unknown order status: ${raw}`);
@@ -119,7 +121,11 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     this.sweepTimer = setInterval(() => {
       void this.expireStaleReservations()
         .then(({ expiredOrders, expiredReservations, reconciledAttempts }) => {
-          if (expiredOrders > 0 || expiredReservations > 0 || reconciledAttempts > 0) {
+          if (
+            expiredOrders > 0 ||
+            expiredReservations > 0 ||
+            reconciledAttempts > 0
+          ) {
             this.logger.log(
               `Expired ${expiredOrders} unpaid order(s), released ${expiredReservations} reservation(s), reconciled ${reconciledAttempts} payment attempt(s)`,
             );
@@ -309,8 +315,11 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       orderId: order.id,
       courierPartner: order.courierPartner,
       consignmentId: order.courierTrackingId ?? null,
-      trackingStatus: order.codReconciled ? 'reconciled' : order.status.toLowerCase(),
-      codAmountPoisha: order.paymentMethod === 'COD' ? order.grandTotalPoisha : 0,
+      trackingStatus: order.codReconciled
+        ? 'reconciled'
+        : order.status.toLowerCase(),
+      codAmountPoisha:
+        order.paymentMethod === 'COD' ? order.grandTotalPoisha : 0,
       codReconciled: Boolean(order.codReconciled),
       createdAt: order.updatedAt,
     };
@@ -395,10 +404,10 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
           [userId],
         );
         if (bound.rows.length === 0) {
-          await client.query('UPDATE customers SET user_id = $1 WHERE id = $2', [
-            userId,
-            customer.id,
-          ]);
+          await client.query(
+            'UPDATE customers SET user_id = $1 WHERE id = $2',
+            [userId, customer.id],
+          );
           customer.userId = userId;
         }
       }
@@ -415,23 +424,18 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     }
 
     const now = new Date().toISOString();
-    const row = await insertReturning(
-      this.db,
-      client,
-      'customers',
-      [
-        ['id', `cust-${randomUUID().slice(0, 8)}`],
-        ['user_id', linkUserId],
-        ['name', name],
-        ['phone', phone],
-        ['tags', '[]', 'jsonb'],
-        ['cod_risk_score', 0],
-        ['is_blocked', false],
-        ['total_orders', 0],
-        ['total_spent_poisha', 0],
-        ['created_at', now],
-      ],
-    );
+    const row = await insertReturning(this.db, client, 'customers', [
+      ['id', `cust-${randomUUID().slice(0, 8)}`],
+      ['user_id', linkUserId],
+      ['name', name],
+      ['phone', phone],
+      ['tags', '[]', 'jsonb'],
+      ['cod_risk_score', 0],
+      ['is_blocked', false],
+      ['total_orders', 0],
+      ['total_spent_poisha', 0],
+      ['created_at', now],
+    ]);
     return mapCustomer(row);
   }
 
@@ -440,14 +444,22 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     idempotencyKey?: string,
     actor?: AuthContext,
     options?: { discountPercent?: number; deliveryMethod?: string },
-  ): Promise<{ order: Order; items: OrderItem[]; paymentAttempt?: PaymentAttempt }> {
+  ): Promise<{
+    order: Order;
+    items: OrderItem[];
+    paymentAttempt?: PaymentAttempt;
+  }> {
     if (!body || !Array.isArray(body.items) || body.items.length === 0) {
       throw new BadRequestException('Checkout items are required');
     }
     if (!ALLOWED_PAYMENT_METHODS.includes(body.paymentMethod)) {
       throw new BadRequestException('Unsupported payment method');
     }
-    if (!body.shippingAddress || !body.shippingAddress.name || !body.shippingAddress.phone) {
+    if (
+      !body.shippingAddress ||
+      !body.shippingAddress.name ||
+      !body.shippingAddress.phone
+    ) {
       throw new BadRequestException('Shipping name and phone are required');
     }
 
@@ -457,7 +469,9 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     // public checkout is always a web order regardless of body.channel.
     const isStaffActor = Boolean(actor && actor.role !== 'customer');
     const requestedChannel =
-      body.channel === 'POS' || body.channel === 'SOCIAL' ? body.channel : 'WEB';
+      body.channel === 'POS' || body.channel === 'SOCIAL'
+        ? body.channel
+        : 'WEB';
     const channel = isStaffActor ? requestedChannel : 'WEB';
     const deliveryMethodRaw = options?.deliveryMethod ?? body.deliveryMethod;
     const deliveryMethod =
@@ -528,7 +542,10 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
           validated.discountPoisha + manualDiscount,
         );
       }
-      const taxablePoisha = Math.max(0, validated.subtotalPoisha - discountPoisha);
+      const taxablePoisha = Math.max(
+        0,
+        validated.subtotalPoisha - discountPoisha,
+      );
       const settings = await this.db.getSettings(client);
       const vatPoisha = calculateVatPoisha(
         taxablePoisha,
@@ -542,7 +559,9 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       const orderNumber = `${this.nextOrderPrefix()}${Date.now().toString().slice(-6)}`;
 
       const isCod = body.paymentMethod === 'COD';
-      const reservationExpiresAt = isCod ? null : Date.now() + this.reservationMs;
+      const reservationExpiresAt = isCod
+        ? null
+        : Date.now() + this.reservationMs;
 
       const shippingAddress = { ...body.shippingAddress, phone };
       const order: Order = {
@@ -758,7 +777,9 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     assertOutletAccess(actor, body.outletId);
     const discountPercent = Number(body.discountPercent ?? 0) || 0;
     if (discountPercent < 0 || discountPercent > 100) {
-      throw new BadRequestException('Discount percent must be between 0 and 100');
+      throw new BadRequestException(
+        'Discount percent must be between 0 and 100',
+      );
     }
     if (discountPercent > 0) {
       assertCan(actor, 'order:discount:apply');
@@ -830,7 +851,11 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async getOrderById(id: string, executor: Executor = this.db.pool) {
-    const row = await this.db.one('SELECT * FROM orders WHERE id = $1', [id], executor);
+    const row = await this.db.one(
+      'SELECT * FROM orders WHERE id = $1',
+      [id],
+      executor,
+    );
     return row ? mapOrder(row) : undefined;
   }
 
@@ -857,7 +882,9 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
             'SELECT * FROM orders WHERE outlet_id = ANY($1::text[]) ORDER BY created_at DESC, id DESC',
             [scope],
           )
-        : await this.db.rows('SELECT * FROM orders ORDER BY created_at DESC, id DESC');
+        : await this.db.rows(
+            'SELECT * FROM orders ORDER BY created_at DESC, id DESC',
+          );
     }
     return this.attachItemsToOrders(rows.map(mapOrder));
   }
@@ -886,7 +913,11 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Loads an order after enforcing customer ownership / staff outlet scope. */
-  async getOrder(actor: AuthContext, id: string, executor: Executor = this.db.pool) {
+  async getOrder(
+    actor: AuthContext,
+    id: string,
+    executor: Executor = this.db.pool,
+  ) {
     const order = await this.getOrderById(id, executor);
     if (!order) throw new NotFoundException('Order not found');
     if (actor.role === 'customer') {
@@ -902,7 +933,10 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async getPaidOrderForPaymentResult(id: string) {
-    const row = await this.db.one('SELECT * FROM orders WHERE id = $1 AND payment_status = \'PAID\'', [id]);
+    const row = await this.db.one(
+      "SELECT * FROM orders WHERE id = $1 AND payment_status = 'PAID'",
+      [id],
+    );
     if (!row) throw new NotFoundException('Paid order not found');
     return this.withItems(mapOrder(row));
   }
@@ -929,7 +963,11 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     return this.buildBundle(order);
   }
 
-  async cancelTrackedOrder(orderNumber: string, rawPhone: string, reason?: string) {
+  async cancelTrackedOrder(
+    orderNumber: string,
+    rawPhone: string,
+    reason?: string,
+  ) {
     const found = await this.findTrackedOrder(orderNumber, rawPhone);
     if (!found) throw new NotFoundException('Order not found');
 
@@ -975,7 +1013,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         ],
       );
       order.status = 'CANCELLED';
-      order.paymentStatus = paymentStatus as Order['paymentStatus'];
+      order.paymentStatus = paymentStatus;
       order.updatedAt = now;
       return this.buildBundle(order, client);
     });
@@ -1065,7 +1103,9 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       if (status === 'CANCELLED') {
         assertCan(
           actor,
-          from === 'DISPATCHED' ? 'order:cancel:post_ship' : 'order:cancel:pre_ship',
+          from === 'DISPATCHED'
+            ? 'order:cancel:post_ship'
+            : 'order:cancel:pre_ship',
         );
       }
 
@@ -1154,7 +1194,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         client,
       );
       order.codCollectedPoisha = amountPoisha;
-      order.paymentStatus = paymentStatus as Order['paymentStatus'];
+      order.paymentStatus = paymentStatus;
       order.updatedAt = now;
       return this.withItems(order, client);
     });
@@ -1174,7 +1214,9 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       if (!orderRow.rows[0]) throw new NotFoundException('Order not found');
       const order = mapOrder(orderRow.rows[0]);
       this.authorizeOrder(actor, order);
-      const partner = String(rawPartner ?? '').trim().toLowerCase();
+      const partner = String(rawPartner ?? '')
+        .trim()
+        .toLowerCase();
       if (!ALLOWED_COURIER_PARTNERS.includes(partner)) {
         throw new BadRequestException(
           `Unsupported courier partner. Allowed: ${ALLOWED_COURIER_PARTNERS.join(', ')}`,
@@ -1224,14 +1266,19 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException('Only COD orders can be reconciled');
       }
       if (!order.courierPartner) {
-        throw new BadRequestException('No courier consignment exists for this order');
+        throw new BadRequestException(
+          'No courier consignment exists for this order',
+        );
       }
       const now = new Date().toISOString();
       const paidNow = order.paymentStatus !== 'PAID';
       await updateReturning(this.db, client, 'orders', order.id, [
         ['cod_reconciled', true],
         ['payment_status', 'PAID'],
-        ['cod_collected_poisha', paidNow ? order.grandTotalPoisha : order.codCollectedPoisha ?? null],
+        [
+          'cod_collected_poisha',
+          paidNow ? order.grandTotalPoisha : (order.codCollectedPoisha ?? null),
+        ],
         ['updated_at', now],
       ]);
       await this.logAudit(
@@ -1264,7 +1311,9 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     restock = true,
   ) {
     if (!Number.isInteger(amountPoisha) || amountPoisha <= 0) {
-      throw new BadRequestException('Refund amount must be a positive integer (poisha)');
+      throw new BadRequestException(
+        'Refund amount must be a positive integer (poisha)',
+      );
     }
     if (!reason || reason.trim().length < 2) {
       throw new BadRequestException('Refund reason is required');
@@ -1319,7 +1368,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         await this.releaseOrRestockOrder(client, order);
       }
 
-      const fullyRefunded = priorRefunded + amountPoisha >= order.grandTotalPoisha;
+      const fullyRefunded =
+        priorRefunded + amountPoisha >= order.grandTotalPoisha;
       const paymentStatus = fullyRefunded ? 'REFUNDED' : 'PARTIAL';
       const nextStatus = fullyRefunded ? 'REFUNDED' : order.status;
       await updateReturning(this.db, client, 'orders', order.id, [

@@ -22,7 +22,9 @@ export const RequirePermission = (permission: Permission) =>
 
 export const CurrentUser = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): AuthContext => {
-    const req = ctx.switchToHttp().getRequest<Request & { user?: AuthContext }>();
+    const req = ctx
+      .switchToHttp()
+      .getRequest<Request & { user?: AuthContext }>();
     if (!req.user) {
       throw new UnauthorizedException('Authentication required');
     }
@@ -42,7 +44,9 @@ export class JwtAuthGuard implements CanActivate {
       context.getClass(),
     ]);
 
-    const req = context.switchToHttp().getRequest<Request & { user?: AuthContext }>();
+    const req = context
+      .switchToHttp()
+      .getRequest<Request & { user?: AuthContext }>();
     const authHeader = req.headers.authorization;
     const token =
       authHeader && authHeader.startsWith('Bearer ')

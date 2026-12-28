@@ -1,4 +1,12 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+} from '@nestjs/common';
 import { CurrentUser, Public, RequirePermission } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/auth.types';
 import { CmsService, type CmsSectionInput } from './cms.service';
@@ -21,7 +29,10 @@ export class CmsController {
 
   @RequirePermission('catalog:update')
   @Post('admin/cms/sections')
-  createSection(@CurrentUser() auth: AuthContext, @Body() body: CmsSectionInput) {
+  createSection(
+    @CurrentUser() auth: AuthContext,
+    @Body() body: CmsSectionInput,
+  ) {
     return this.cms.createSection(auth, body);
   }
 
@@ -55,7 +66,10 @@ export class CmsController {
 
   @RequirePermission('catalog:update')
   @Post('admin/banners')
-  createBanner(@CurrentUser() auth: AuthContext, @Body() body: Record<string, any>) {
+  createBanner(
+    @CurrentUser() auth: AuthContext,
+    @Body() body: Record<string, any>,
+  ) {
     return this.cms.createBanner(auth, body);
   }
 
@@ -89,7 +103,10 @@ export class CmsController {
 
   @RequirePermission('catalog:update')
   @Post('admin/campaigns')
-  createCampaign(@CurrentUser() auth: AuthContext, @Body() body: Record<string, any>) {
+  createCampaign(
+    @CurrentUser() auth: AuthContext,
+    @Body() body: Record<string, any>,
+  ) {
     return this.cms.createCampaign(auth, body);
   }
 

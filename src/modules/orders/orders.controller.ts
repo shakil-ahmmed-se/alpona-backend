@@ -13,6 +13,10 @@ import { RateLimit } from '../../common/guards/rate-limit.guard';
 import { CurrentUser, Public, RequirePermission } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/auth.types';
 import { CheckoutDto, StaffOrderDto } from './dto/checkout.dto';
+import {
+  CancelTrackedOrderDto,
+  TrackOrderQueryDto,
+} from './dto/track-order.dto';
 import { OrdersService } from './orders.service';
 import { verifyPaymentResultToken } from '../../common/utils/payment-result-token.util';
 
@@ -49,19 +53,16 @@ export class OrdersController {
   }
 
   @Public()
+  @RateLimit(20, 60_000)
   @Get('orders/track')
-  trackOrder(
-    @Query('orderNumber') orderNumber: string,
-    @Query('phone') phone: string,
-  ) {
-    return this.ordersService.trackOrder(orderNumber, phone);
+  trackOrder(@Query() query: TrackOrderQueryDto) {
+    return this.ordersService.trackOrder(query.orderNumber, query.phone);
   }
 
   @Public()
+  @RateLimit(10, 60_000)
   @Post('orders/track/cancel')
-  cancelTrackedOrder(
-    @Body() body: { orderNumber: string; phone: string; reason?: string },
-  ) {
+  cancelTrackedOrder(@Body() body: CancelTrackedOrderDto) {
     return this.ordersService.cancelTrackedOrder(
       body.orderNumber,
       body.phone,
@@ -69,17 +70,20 @@ export class OrdersController {
     );
   }
 
-  @Get('orders/:id')
-  getOrder(@CurrentUser() user: AuthContext, @Param('id') id: string) {
-    return this.ordersService.getOrderWithItems(user, id);
-  }
-
+  // NOTE: keep this static route ABOVE `orders/:id` so Nest matches it before
+  // the parameterised `:id` route (which requires a bearer token).
   @Public()
+  @RateLimit(30, 60_000)
   @Get('orders/payment-result')
   getPaidPaymentResult(@Query('token') token?: string) {
     const id = token ? verifyPaymentResultToken(token) : null;
     if (!id) throw new NotFoundException('Payment result expired or invalid');
     return this.ordersService.getPaidOrderForPaymentResult(id);
+  }
+
+  @Get('orders/:id')
+  getOrder(@CurrentUser() user: AuthContext, @Param('id') id: string) {
+    return this.ordersService.getOrderWithItems(user, id);
   }
 
   @Get('orders/:id/bundle')
@@ -112,7 +116,8 @@ export class OrdersController {
   assignCourier(
     @CurrentUser() user: AuthContext,
     @Param('id') id: string,
-    @Body() body: { partner?: string; courierPartner?: string; trackingId?: string },
+    @Body()
+    body: { partner?: string; courierPartner?: string; trackingId?: string },
   ) {
     return this.ordersService.assignCourier(
       user,

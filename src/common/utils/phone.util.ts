@@ -5,6 +5,11 @@ import { BadRequestException } from '@nestjs/common';
  * Strips spaces, dashes, and +88 / 88 prefix.
  */
 export function normalizeBdPhone(raw: string): string {
+  if (typeof raw !== 'string') {
+    throw new BadRequestException(
+      'Invalid Bangladesh phone number. Expected 11 digits starting with 01[3-9].',
+    );
+  }
   const cleaned = raw.replace(/[\s\-()]/g, '');
   let normalized = cleaned;
   if (normalized.startsWith('+88')) {

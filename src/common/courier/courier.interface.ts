@@ -1,4 +1,5 @@
-export type CourierPartnerCode = 'PATHAO' | 'STEADFAST' | 'REDX' | 'SELF_PICKUP';
+export type CourierPartnerCode =
+  'PATHAO' | 'STEADFAST' | 'REDX' | 'SELF_PICKUP';
 
 export interface CourierBookingRequest {
   orderNumber: string;

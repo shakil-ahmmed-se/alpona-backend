@@ -1,4 +1,7 @@
-import { signPaymentResultToken, verifyPaymentResultToken } from './payment-result-token.util';
+import {
+  signPaymentResultToken,
+  verifyPaymentResultToken,
+} from './payment-result-token.util';
 
 describe('payment-result-token', () => {
   it('signs and verifies a short-lived order token', () => {

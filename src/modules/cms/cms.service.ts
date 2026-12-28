@@ -62,13 +62,26 @@ export class CmsService {
     await this.db.query(
       `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)
        VALUES ($1, $2, $3, 'CMS_SECTION_CREATE', 'cms_section', $4, $5::jsonb)`,
-      [`aud-${randomUUID()}`, auth.userId, auth.role, id, JSON.stringify({ sectionType: input.sectionType })],
+      [
+        `aud-${randomUUID()}`,
+        auth.userId,
+        auth.role,
+        id,
+        JSON.stringify({ sectionType: input.sectionType }),
+      ],
     );
     return row;
   }
 
-  async updateSection(auth: AuthContext, id: string, input: Partial<CmsSectionInput>) {
-    const existing = await this.db.one('SELECT * FROM cms_sections WHERE id = $1', [id]);
+  async updateSection(
+    auth: AuthContext,
+    id: string,
+    input: Partial<CmsSectionInput>,
+  ) {
+    const existing = await this.db.one(
+      'SELECT * FROM cms_sections WHERE id = $1',
+      [id],
+    );
     if (!existing) throw new NotFoundException('CMS section not found');
 
     const row = await this.db.one(
@@ -105,13 +118,22 @@ export class CmsService {
     await this.db.query(
       `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)
        VALUES ($1, $2, $3, 'CMS_SECTION_UPDATE', 'cms_section', $4, $5::jsonb)`,
-      [`aud-${randomUUID()}`, auth.userId, auth.role, id, JSON.stringify(input)],
+      [
+        `aud-${randomUUID()}`,
+        auth.userId,
+        auth.role,
+        id,
+        JSON.stringify(input),
+      ],
     );
     return row;
   }
 
   async deleteSection(auth: AuthContext, id: string) {
-    const row = await this.db.one('DELETE FROM cms_sections WHERE id = $1 RETURNING id', [id]);
+    const row = await this.db.one(
+      'DELETE FROM cms_sections WHERE id = $1 RETURNING id',
+      [id],
+    );
     if (!row) throw new NotFoundException('CMS section not found');
     await this.db.query(
       `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)
@@ -132,7 +154,9 @@ export class CmsService {
   }
 
   async listAdminBanners() {
-    return this.db.rows('SELECT * FROM banners ORDER BY display_order ASC, created_at DESC');
+    return this.db.rows(
+      'SELECT * FROM banners ORDER BY display_order ASC, created_at DESC',
+    );
   }
 
   async createBanner(auth: AuthContext, input: Record<string, any>) {
@@ -163,13 +187,25 @@ export class CmsService {
     await this.db.query(
       `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)
        VALUES ($1, $2, $3, 'BANNER_CREATE', 'banner', $4, $5::jsonb)`,
-      [`aud-${randomUUID()}`, auth.userId, auth.role, id, JSON.stringify({ titleEn: input.titleEn })],
+      [
+        `aud-${randomUUID()}`,
+        auth.userId,
+        auth.role,
+        id,
+        JSON.stringify({ titleEn: input.titleEn }),
+      ],
     );
     return row;
   }
 
-  async updateBanner(auth: AuthContext, id: string, input: Record<string, any>) {
-    const existing = await this.db.one('SELECT id FROM banners WHERE id = $1', [id]);
+  async updateBanner(
+    auth: AuthContext,
+    id: string,
+    input: Record<string, any>,
+  ) {
+    const existing = await this.db.one('SELECT id FROM banners WHERE id = $1', [
+      id,
+    ]);
     if (!existing) throw new NotFoundException('Banner not found');
     const row = await this.db.one(
       `UPDATE banners
@@ -211,13 +247,22 @@ export class CmsService {
     await this.db.query(
       `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)
        VALUES ($1, $2, $3, 'BANNER_UPDATE', 'banner', $4, $5::jsonb)`,
-      [`aud-${randomUUID()}`, auth.userId, auth.role, id, JSON.stringify(input)],
+      [
+        `aud-${randomUUID()}`,
+        auth.userId,
+        auth.role,
+        id,
+        JSON.stringify(input),
+      ],
     );
     return row;
   }
 
   async deleteBanner(auth: AuthContext, id: string) {
-    const row = await this.db.one('DELETE FROM banners WHERE id = $1 RETURNING id', [id]);
+    const row = await this.db.one(
+      'DELETE FROM banners WHERE id = $1 RETURNING id',
+      [id],
+    );
     if (!row) throw new NotFoundException('Banner not found');
     await this.db.query(
       `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)
@@ -268,13 +313,26 @@ export class CmsService {
     await this.db.query(
       `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)
        VALUES ($1, $2, $3, 'CAMPAIGN_CREATE', 'campaign', $4, $5::jsonb)`,
-      [`aud-${randomUUID()}`, auth.userId, auth.role, id, JSON.stringify({ name: input.name, slug: input.slug })],
+      [
+        `aud-${randomUUID()}`,
+        auth.userId,
+        auth.role,
+        id,
+        JSON.stringify({ name: input.name, slug: input.slug }),
+      ],
     );
     return row;
   }
 
-  async updateCampaign(auth: AuthContext, id: string, input: Record<string, any>) {
-    const existing = await this.db.one('SELECT id FROM campaigns WHERE id = $1', [id]);
+  async updateCampaign(
+    auth: AuthContext,
+    id: string,
+    input: Record<string, any>,
+  ) {
+    const existing = await this.db.one(
+      'SELECT id FROM campaigns WHERE id = $1',
+      [id],
+    );
     if (!existing) throw new NotFoundException('Campaign not found');
     const row = await this.db.one(
       `UPDATE campaigns
@@ -316,13 +374,22 @@ export class CmsService {
     await this.db.query(
       `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)
        VALUES ($1, $2, $3, 'CAMPAIGN_UPDATE', 'campaign', $4, $5::jsonb)`,
-      [`aud-${randomUUID()}`, auth.userId, auth.role, id, JSON.stringify(input)],
+      [
+        `aud-${randomUUID()}`,
+        auth.userId,
+        auth.role,
+        id,
+        JSON.stringify(input),
+      ],
     );
     return row;
   }
 
   async deleteCampaign(auth: AuthContext, id: string) {
-    const row = await this.db.one('DELETE FROM campaigns WHERE id = $1 RETURNING id', [id]);
+    const row = await this.db.one(
+      'DELETE FROM campaigns WHERE id = $1 RETURNING id',
+      [id],
+    );
     if (!row) throw new NotFoundException('Campaign not found');
     await this.db.query(
       `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)

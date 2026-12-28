@@ -80,7 +80,9 @@ export function verifyJwt(token: string, secret: string): JwtPayload | null {
   if (!timingSafeEqual(expectedSig, actualSig)) return null;
 
   try {
-    const payload = JSON.parse(base64UrlDecode(body).toString('utf8')) as JwtPayload;
+    const payload = JSON.parse(
+      base64UrlDecode(body).toString('utf8'),
+    ) as JwtPayload;
     const now = Math.floor(Date.now() / 1000);
     if (typeof payload.exp !== 'number' || payload.exp < now) {
       return null;

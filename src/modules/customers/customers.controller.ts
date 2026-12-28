@@ -60,7 +60,7 @@ export class CustomersController {
       ],
       executor,
     );
-    return mapCustomer(row!);
+    return mapCustomer(row);
   }
 
   @RequirePermission('customer:read')
@@ -87,7 +87,9 @@ export class CustomersController {
   @RequirePermission('customer:read')
   @Get('customers/:id')
   async getCustomer(@Param('id') id: string) {
-    const row = await this.db.one('SELECT * FROM customers WHERE id = $1', [id]);
+    const row = await this.db.one('SELECT * FROM customers WHERE id = $1', [
+      id,
+    ]);
     if (!row) throw new NotFoundException('Customer not found');
     return mapCustomer(row);
   }
@@ -109,13 +111,18 @@ export class CustomersController {
       phone?: string;
     },
   ) {
-    const existing = await this.db.one('SELECT * FROM customers WHERE id = $1', [id]);
+    const existing = await this.db.one(
+      'SELECT * FROM customers WHERE id = $1',
+      [id],
+    );
     if (!existing) throw new NotFoundException('Customer not found');
     const cust = mapCustomer(existing);
 
     if (user.role === 'customer') {
       if (cust.userId !== user.userId) {
-        throw new ForbiddenException('Customers may only update their own profile');
+        throw new ForbiddenException(
+          'Customers may only update their own profile',
+        );
       }
     } else {
       assertCan(user, 'customer:update');
@@ -124,16 +131,22 @@ export class CustomersController {
     const entries: Array<[string, unknown, string?]> = [];
     if (body.notes !== undefined) {
       if (typeof body.notes !== 'string' || body.notes.length > 400) {
-        throw new BadRequestException('Notes must be a string up to 400 characters');
+        throw new BadRequestException(
+          'Notes must be a string up to 400 characters',
+        );
       }
       entries.push(['notes', body.notes.trim()]);
     }
     if (body.tags !== undefined) {
       if (
         !Array.isArray(body.tags) ||
-        body.tags.some((t) => typeof t !== 'string' || !t.trim() || t.length > 32)
+        body.tags.some(
+          (t) => typeof t !== 'string' || !t.trim() || t.length > 32,
+        )
       ) {
-        throw new BadRequestException('Tags must be non-empty strings up to 32 characters');
+        throw new BadRequestException(
+          'Tags must be non-empty strings up to 32 characters',
+        );
       }
       entries.push([
         'tags',
@@ -141,7 +154,11 @@ export class CustomersController {
         'jsonb',
       ]);
     }
-    if (body.name !== undefined && typeof body.name === 'string' && body.name.trim()) {
+    if (
+      body.name !== undefined &&
+      typeof body.name === 'string' &&
+      body.name.trim()
+    ) {
       entries.push(['name', body.name.trim()]);
     }
     if (body.email !== undefined) {
@@ -152,21 +169,35 @@ export class CustomersController {
           : null,
       ]);
     }
-    if (body.phone !== undefined && typeof body.phone === 'string' && body.phone.trim()) {
+    if (
+      body.phone !== undefined &&
+      typeof body.phone === 'string' &&
+      body.phone.trim()
+    ) {
       entries.push(['phone', normalizeBdPhone(body.phone)]);
     }
     if (entries.length === 0) return cust;
-    const row = await updateReturning(this.db, this.db.pool, 'customers', id, entries);
-    return mapCustomer(row!);
+    const row = await updateReturning(
+      this.db,
+      this.db.pool,
+      'customers',
+      id,
+      entries,
+    );
+    return mapCustomer(row);
   }
 
   @RequirePermission('customer:block')
   @Patch('customers/:id/block')
   async blockCustomer(
     @Param('id') id: string,
-    @Body() body: { isBlocked: boolean; blockReason?: string; reason?: string | null },
+    @Body()
+    body: { isBlocked: boolean; blockReason?: string; reason?: string | null },
   ) {
-    const existing = await this.db.one('SELECT * FROM customers WHERE id = $1', [id]);
+    const existing = await this.db.one(
+      'SELECT * FROM customers WHERE id = $1',
+      [id],
+    );
     if (!existing) throw new NotFoundException('Customer not found');
     if (typeof body.isBlocked !== 'boolean') {
       throw new BadRequestException('isBlocked must be a boolean');
@@ -181,7 +212,7 @@ export class CustomersController {
         id,
       ],
     );
-    return mapCustomer(row!);
+    return mapCustomer(row);
   }
 
   @Get('addresses')
@@ -202,12 +233,16 @@ export class CustomersController {
   async createAddress(@CurrentUser() user: AuthContext, @Body() body: any) {
     const cust = await this.ensureCustomerForUser(user);
     const customerId = cust.id;
-    const streetAddress = String(body?.streetAddress ?? body?.streetLine ?? '').trim();
+    const streetAddress = String(
+      body?.streetAddress ?? body?.streetLine ?? '',
+    ).trim();
     if (!streetAddress) {
       throw new BadRequestException('Street address is required');
     }
     if (!body?.division || !body?.district || !body?.upazila) {
-      throw new BadRequestException('Division, district and upazila are required');
+      throw new BadRequestException(
+        'Division, district and upazila are required',
+      );
     }
     const rawPhone =
       typeof body.phone === 'string' && body.phone.trim()
@@ -220,7 +255,8 @@ export class CustomersController {
         'SELECT COUNT(*)::int AS count FROM addresses WHERE customer_id = $1',
         [customerId],
       );
-      const isDefault = Boolean(body.isDefault) || Number(countRes.rows[0].count) === 0;
+      const isDefault =
+        Boolean(body.isDefault) || Number(countRes.rows[0].count) === 0;
       if (isDefault) {
         await client.query(
           'UPDATE addresses SET is_default = FALSE WHERE customer_id = $1',
@@ -250,7 +286,10 @@ export class CustomersController {
   }
 
   @Delete('addresses/:id')
-  async deleteAddress(@CurrentUser() user: AuthContext, @Param('id') id: string) {
+  async deleteAddress(
+    @CurrentUser() user: AuthContext,
+    @Param('id') id: string,
+  ) {
     const custRow = await this.db.one(
       'SELECT id FROM customers WHERE user_id = $1 LIMIT 1',
       [user.userId],

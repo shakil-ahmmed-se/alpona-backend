@@ -3,7 +3,8 @@ import { Subject } from 'rxjs';
 import { DatabaseService } from '../../db/database.service';
 
 export interface RealtimeEvent {
-  type: 'contact:created' | 'order:created' | 'order:updated' | 'inventory:updated';
+  type:
+    'contact:created' | 'order:created' | 'order:updated' | 'inventory:updated';
   payload?: Record<string, unknown>;
   timestamp: string;
 }

@@ -8,7 +8,10 @@ import {
   Patch,
   Post,
   Query,
+  Req,
 } from '@nestjs/common';
+import type { Request } from 'express';
+import { LocalMediaStorageAdapter } from '../../common/storage/media-storage';
 import { randomUUID } from 'crypto';
 import { hashPassword } from '../../common/utils/crypto.util';
 import { DatabaseService } from '../../db/database.service';
@@ -67,7 +70,9 @@ const EDITABLE_SETTING_KEYS = new Set([
 
 const VALID_ROLES: UserRole[] = ['customer', 'sales', 'manager', 'admin'];
 
-function normalizeSettings(raw: Record<string, unknown>): Record<string, unknown> {
+function normalizeSettings(
+  raw: Record<string, unknown>,
+): Record<string, unknown> {
   const vatRateBps =
     typeof raw.vatRateBps === 'number'
       ? raw.vatRateBps
@@ -92,6 +97,32 @@ function normalizeSettings(raw: Record<string, unknown>): Record<string, unknown
 
 @Controller()
 export class AdminController {
+  @RequirePermission('catalog:update')
+  @Post('admin/media')
+  async uploadMedia(@Req() req: Request) {
+    const buffer: unknown = req.body;
+    if (!Buffer.isBuffer(buffer) || buffer.length > 5 * 1024 * 1024) {
+      throw new BadRequestException('Image must be at most 5 MB');
+    }
+    const mime = req.headers['content-type']?.split(';')[0];
+    const extension =
+      mime === 'image/jpeg' &&
+      buffer.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))
+        ? '.jpg'
+        : mime === 'image/png' &&
+            buffer
+              .subarray(0, 8)
+              .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+          ? '.png'
+          : mime === 'image/webp' &&
+              buffer.toString('ascii', 0, 4) === 'RIFF' &&
+              buffer.toString('ascii', 8, 12) === 'WEBP'
+            ? '.webp'
+            : null;
+    if (!extension)
+      throw new BadRequestException('Choose a JPEG, PNG or WebP image');
+    return new LocalMediaStorageAdapter().upload(extension, buffer);
+  }
   constructor(private readonly db: DatabaseService) {}
 
   @Public()
@@ -125,9 +156,13 @@ export class AdminController {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw new BadRequestException('Settings payload must be an object');
     }
-    const unknownKeys = Object.keys(body).filter((key) => !EDITABLE_SETTING_KEYS.has(key));
+    const unknownKeys = Object.keys(body).filter(
+      (key) => !EDITABLE_SETTING_KEYS.has(key),
+    );
     if (unknownKeys.length > 0) {
-      throw new BadRequestException(`Unknown settings keys: ${unknownKeys.join(', ')}`);
+      throw new BadRequestException(
+        `Unknown settings keys: ${unknownKeys.join(', ')}`,
+      );
     }
 
     const patch: Record<string, unknown> = { ...body };
@@ -135,7 +170,9 @@ export class AdminController {
     if (patch.vatRatePercent !== undefined) {
       const percent = Number(patch.vatRatePercent);
       if (!Number.isFinite(percent) || percent < 0 || percent > 25) {
-        throw new BadRequestException('vatRatePercent must be between 0 and 25');
+        throw new BadRequestException(
+          'vatRatePercent must be between 0 and 25',
+        );
       }
       patch.vatRateBps = Math.round(percent * 100);
     } else if (patch.vatRateBps !== undefined) {
@@ -246,7 +283,7 @@ export class AdminController {
         new Date().toISOString(),
       ],
     );
-    const { passwordHash: _pw, ...safe } = mapUser(row!);
+    const { passwordHash: _pw, ...safe } = mapUser(row);
     return safe;
   }
 
@@ -261,14 +298,17 @@ export class AdminController {
       throw new BadRequestException(`Invalid role: ${body.role}`);
     }
     const removesAdmin =
-      user.role === 'admin' && (body.isActive === false || (body.role && body.role !== 'admin'));
+      user.role === 'admin' &&
+      (body.isActive === false || (body.role && body.role !== 'admin'));
     if (removesAdmin) {
       const countRow = await this.db.one(
         "SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin' AND is_active = TRUE AND id <> $1",
         [id],
       );
       if (Number(countRow?.count ?? 0) === 0) {
-        throw new BadRequestException('Cannot deactivate the last active admin');
+        throw new BadRequestException(
+          'Cannot deactivate the last active admin',
+        );
       }
     }
 
@@ -298,7 +338,9 @@ export class AdminController {
       if (patch[key] !== undefined) {
         entries.push([
           spec.column,
-          spec.json ? JSON.stringify(Array.isArray(patch[key]) ? patch[key] : []) : patch[key],
+          spec.json
+            ? JSON.stringify(Array.isArray(patch[key]) ? patch[key] : [])
+            : patch[key],
           spec.json ? 'jsonb' : undefined,
         ]);
       }
@@ -310,8 +352,14 @@ export class AdminController {
       const { passwordHash: _hash, ...safe } = user;
       return safe;
     }
-    const updated = await updateReturning(this.db, this.db.pool, 'users', id, entries);
-    const { passwordHash: _hash, ...safe } = mapUser(updated!);
+    const updated = await updateReturning(
+      this.db,
+      this.db.pool,
+      'users',
+      id,
+      entries,
+    );
+    const { passwordHash: _hash, ...safe } = mapUser(updated);
     return safe;
   }
 

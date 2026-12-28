@@ -55,7 +55,9 @@ export class MarketingController {
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, '');
     if (code.length < 3) {
-      throw new BadRequestException('Coupon code must be at least 3 letters/numbers');
+      throw new BadRequestException(
+        'Coupon code must be at least 3 letters/numbers',
+      );
     }
     const existing = await this.db.one(
       'SELECT id FROM coupons WHERE UPPER(code) = UPPER($1) LIMIT 1',
@@ -66,7 +68,9 @@ export class MarketingController {
     }
     const rawType = String(body?.discountType ?? 'PERCENT').toUpperCase();
     const discountType: 'PERCENT' | 'FIXED_POISHA' =
-      rawType === 'FIXED' || rawType === 'FIXED_POISHA' || rawType === 'FIXED_AMOUNT'
+      rawType === 'FIXED' ||
+      rawType === 'FIXED_POISHA' ||
+      rawType === 'FIXED_AMOUNT'
         ? 'FIXED_POISHA'
         : 'PERCENT';
     const value = Number(body?.value ?? body?.discountValue ?? 0);
@@ -76,7 +80,9 @@ export class MarketingController {
     if (discountType === 'PERCENT' && value > 90) {
       throw new BadRequestException('Percentage discount cannot exceed 90%');
     }
-    const minOrderPoisha = Number(body?.minOrderPoisha ?? body?.minCartPoisha ?? 0);
+    const minOrderPoisha = Number(
+      body?.minOrderPoisha ?? body?.minCartPoisha ?? 0,
+    );
     if (!Number.isFinite(minOrderPoisha) || minOrderPoisha < 0) {
       throw new BadRequestException('Minimum order cannot be negative');
     }
@@ -112,7 +118,7 @@ export class MarketingController {
         expiresAt,
       ],
     );
-    return mapCoupon(row!);
+    return mapCoupon(row);
   }
 
   @RequirePermission('coupons:write')
@@ -170,11 +176,19 @@ export class MarketingController {
     const title = String(body?.title ?? '').trim();
     if (!title) throw new BadRequestException('Title is required');
     const discountPercent = Number(body?.discountPercent ?? 0);
-    if (!Number.isFinite(discountPercent) || discountPercent <= 0 || discountPercent > 90) {
-      throw new BadRequestException('Discount percent must be between 1 and 90');
+    if (
+      !Number.isFinite(discountPercent) ||
+      discountPercent <= 0 ||
+      discountPercent > 90
+    ) {
+      throw new BadRequestException(
+        'Discount percent must be between 1 and 90',
+      );
     }
     const startsAt = body?.startsAt ? new Date(body.startsAt) : new Date();
-    const endsAt = body?.endsAt ? new Date(body.endsAt) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const endsAt = body?.endsAt
+      ? new Date(body.endsAt)
+      : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) {
       throw new BadRequestException('Invalid date');
     }
@@ -196,7 +210,7 @@ export class MarketingController {
         endsAt.toISOString(),
       ],
     );
-    return mapFlashSale(row!);
+    return mapFlashSale(row);
   }
 
   @RequirePermission('coupons:write')
@@ -216,7 +230,8 @@ export class MarketingController {
     }
     if (body?.endsAt) {
       const d = new Date(body.endsAt);
-      if (Number.isNaN(d.getTime())) throw new BadRequestException('Invalid end date');
+      if (Number.isNaN(d.getTime()))
+        throw new BadRequestException('Invalid end date');
       sets.push(`ends_at = $${i++}`);
       params.push(d.toISOString());
     }
@@ -233,7 +248,10 @@ export class MarketingController {
   @RequirePermission('coupons:write')
   @Delete('flash-sales/:id')
   async deleteFlashSale(@Param('id') id: string) {
-    const row = await this.db.one('DELETE FROM flash_sales WHERE id = $1 RETURNING id', [id]);
+    const row = await this.db.one(
+      'DELETE FROM flash_sales WHERE id = $1 RETURNING id',
+      [id],
+    );
     if (!row) throw new NotFoundException('Flash sale not found');
     return { deleted: true };
   }
@@ -267,7 +285,10 @@ export class MarketingController {
   @RequirePermission('coupons:write')
   @Get('campaigns/:id')
   async getCampaign(@Param('id') id: string) {
-    const row = await this.db.one('SELECT * FROM promotional_campaigns WHERE id = $1', [id]);
+    const row = await this.db.one(
+      'SELECT * FROM promotional_campaigns WHERE id = $1',
+      [id],
+    );
     if (!row) throw new NotFoundException('Campaign not found');
     return mapCampaign(row);
   }
@@ -295,15 +316,26 @@ export class MarketingController {
     if (endDate <= startDate) {
       throw new BadRequestException('End date must be after start date');
     }
-    const status = body?.status === 'published' ? 'published' : body?.status === 'inactive' ? 'inactive' : 'draft';
-    const frequency = body?.displayFrequency === 'once_per_session' || body?.displayFrequency === 'once_per_day'
-      ? body.displayFrequency
-      : 'every_visit';
-    const priority = Number.isFinite(Number(body?.displayPriority)) ? Number(body.displayPriority) : 0;
+    const status =
+      body?.status === 'published'
+        ? 'published'
+        : body?.status === 'inactive'
+          ? 'inactive'
+          : 'draft';
+    const frequency =
+      body?.displayFrequency === 'once_per_session' ||
+      body?.displayFrequency === 'once_per_day'
+        ? body.displayFrequency
+        : 'every_visit';
+    const priority = Number.isFinite(Number(body?.displayPriority))
+      ? Number(body.displayPriority)
+      : 0;
     const autoplayEnabled = body?.autoplayEnabled !== false;
-    const autoplayInterval = Number.isFinite(Number(body?.autoplayInterval)) && Number(body.autoplayInterval) > 0
-      ? Number(body.autoplayInterval)
-      : 5000;
+    const autoplayInterval =
+      Number.isFinite(Number(body?.autoplayInterval)) &&
+      Number(body.autoplayInterval) > 0
+        ? Number(body.autoplayInterval)
+        : 5000;
 
     const row = await this.db.one(
       `INSERT INTO promotional_campaigns
@@ -329,13 +361,16 @@ export class MarketingController {
         status,
       ],
     );
-    return mapCampaign(row!);
+    return mapCampaign(row);
   }
 
   @RequirePermission('coupons:write')
   @Patch('campaigns/:id')
   async updateCampaign(@Param('id') id: string, @Body() body: any) {
-    const row = await this.db.one('SELECT * FROM promotional_campaigns WHERE id = $1', [id]);
+    const row = await this.db.one(
+      'SELECT * FROM promotional_campaigns WHERE id = $1',
+      [id],
+    );
     if (!row) throw new NotFoundException('Campaign not found');
 
     const sets: string[] = [];
@@ -349,7 +384,11 @@ export class MarketingController {
       }
     };
     const maybeNumber = (key: string, col: string) => {
-      if (body?.[key] !== undefined && body?.[key] !== null && Number.isFinite(Number(body[key]))) {
+      if (
+        body?.[key] !== undefined &&
+        body?.[key] !== null &&
+        Number.isFinite(Number(body[key]))
+      ) {
         sets.push(`${col} = $${i++}`);
         params.push(Number(body[key]));
       }
@@ -370,24 +409,34 @@ export class MarketingController {
     maybeString('ctaUrl', 'cta_url');
     if (body?.startDate) {
       const d = new Date(body.startDate);
-      if (Number.isNaN(d.getTime())) throw new BadRequestException('Invalid start date');
+      if (Number.isNaN(d.getTime()))
+        throw new BadRequestException('Invalid start date');
       sets.push(`start_date = $${i++}`);
       params.push(d.toISOString());
     }
     if (body?.endDate) {
       const d = new Date(body.endDate);
-      if (Number.isNaN(d.getTime())) throw new BadRequestException('Invalid end date');
+      if (Number.isNaN(d.getTime()))
+        throw new BadRequestException('Invalid end date');
       sets.push(`end_date = $${i++}`);
       params.push(d.toISOString());
     }
     maybeNumber('displayPriority', 'display_priority');
     maybeNumber('autoplayInterval', 'autoplay_interval');
     maybeBoolean('autoplayEnabled', 'autoplay_enabled');
-    if (body?.status === 'draft' || body?.status === 'published' || body?.status === 'inactive') {
+    if (
+      body?.status === 'draft' ||
+      body?.status === 'published' ||
+      body?.status === 'inactive'
+    ) {
       sets.push(`status = $${i++}`);
       params.push(body.status);
     }
-    if (body?.displayFrequency === 'every_visit' || body?.displayFrequency === 'once_per_session' || body?.displayFrequency === 'once_per_day') {
+    if (
+      body?.displayFrequency === 'every_visit' ||
+      body?.displayFrequency === 'once_per_session' ||
+      body?.displayFrequency === 'once_per_day'
+    ) {
       sets.push(`display_frequency = $${i++}`);
       params.push(body.displayFrequency);
     }
@@ -405,8 +454,15 @@ export class MarketingController {
 
   @RequirePermission('coupons:write')
   @Patch('campaigns/:id/status')
-  async setCampaignStatus(@Param('id') id: string, @Body() body: { status: string }) {
-    if (body?.status !== 'draft' && body?.status !== 'published' && body?.status !== 'inactive') {
+  async setCampaignStatus(
+    @Param('id') id: string,
+    @Body() body: { status: string },
+  ) {
+    if (
+      body?.status !== 'draft' &&
+      body?.status !== 'published' &&
+      body?.status !== 'inactive'
+    ) {
       throw new BadRequestException('Invalid status');
     }
     const row = await this.db.one(
@@ -420,7 +476,10 @@ export class MarketingController {
   @RequirePermission('coupons:write')
   @Delete('campaigns/:id')
   async deleteCampaign(@Param('id') id: string) {
-    const row = await this.db.one('DELETE FROM promotional_campaigns WHERE id = $1 RETURNING id', [id]);
+    const row = await this.db.one(
+      'DELETE FROM promotional_campaigns WHERE id = $1 RETURNING id',
+      [id],
+    );
     if (!row) throw new NotFoundException('Campaign not found');
     return { deleted: true };
   }
@@ -457,7 +516,7 @@ export class MarketingController {
         new Date().toISOString(),
       ],
     );
-    return mapReview(row!);
+    return mapReview(row);
   }
 
   @RequirePermission('reviews:moderate')
@@ -496,7 +555,7 @@ export class MarketingController {
         new Date().toISOString(),
       ],
     );
-    return mapReturnRequest(row!);
+    return mapReturnRequest(row);
   }
 
   @Get('returns')
@@ -533,7 +592,9 @@ export class MarketingController {
       'EXCHANGED',
       'CANCELLED',
     ]);
-    const status = String(body?.status ?? '').trim().toUpperCase();
+    const status = String(body?.status ?? '')
+      .trim()
+      .toUpperCase();
     if (!allowed.has(status)) {
       throw new BadRequestException('Invalid return status');
     }
@@ -550,7 +611,13 @@ export class MarketingController {
     await this.db.query(
       `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)
        VALUES ($1, $2, $3, 'RETURN_STATUS_UPDATE', 'return_request', $4, $5::jsonb)`,
-      [`aud-${randomUUID()}`, user.userId, user.role, id, JSON.stringify({ status })],
+      [
+        `aud-${randomUUID()}`,
+        user.userId,
+        user.role,
+        id,
+        JSON.stringify({ status }),
+      ],
     );
     return mapReturnRequest(row);
   }
@@ -558,7 +625,9 @@ export class MarketingController {
   @Public()
   @Post('newsletter')
   async subscribeNewsletter(@Body() body: { email: string }) {
-    const email = String(body?.email ?? '').trim().toLowerCase();
+    const email = String(body?.email ?? '')
+      .trim()
+      .toLowerCase();
     if (!email) {
       throw new BadRequestException('Email is required');
     }

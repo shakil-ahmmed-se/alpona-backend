@@ -1,5 +1,11 @@
 import 'dotenv/config';
-import { createHmac, createSign, generateKeyPairSync, randomUUID, type KeyObject } from 'crypto';
+import {
+  createHmac,
+  createSign,
+  generateKeyPairSync,
+  randomUUID,
+  type KeyObject,
+} from 'crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import request from 'supertest';
@@ -19,7 +25,11 @@ describe('Alpona E-Commerce API (e2e)', () => {
     app = moduleFixture.createNestApplication();
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
+      new ValidationPipe({
+        whitelist: true,
+        transform: true,
+        forbidNonWhitelisted: true,
+      }),
     );
     await app.init();
 
@@ -223,34 +233,36 @@ describe('Alpona E-Commerce API (e2e)', () => {
     let nextIdToken = '';
     const fetchSpy = jest
       .spyOn(globalThis, 'fetch')
-      .mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url =
-          typeof input === 'string'
-            ? input
-            : input instanceof URL
-              ? input.toString()
-              : input.url;
-        if (url === 'https://oauth2.googleapis.com/token') {
-          expect(String(init?.body)).toContain('code=valid-google-code');
-          expect(String(init?.body)).toContain(
-            'client_secret=e2e-google-client-secret',
-          );
-          return new Response(
-            JSON.stringify({
-              id_token: nextIdToken,
-              access_token: 'google-access-token',
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          );
-        }
-        if (url === 'https://www.googleapis.com/oauth2/v3/certs') {
-          return new Response(JSON.stringify({ keys: [jwk] }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        }
-        throw new Error(`Unexpected fetch during Google OAuth test: ${url}`);
-      });
+      .mockImplementation(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url =
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          if (url === 'https://oauth2.googleapis.com/token') {
+            expect(String(init?.body)).toContain('code=valid-google-code');
+            expect(String(init?.body)).toContain(
+              'client_secret=e2e-google-client-secret',
+            );
+            return new Response(
+              JSON.stringify({
+                id_token: nextIdToken,
+                access_token: 'google-access-token',
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          if (url === 'https://www.googleapis.com/oauth2/v3/certs') {
+            return new Response(JSON.stringify({ keys: [jwk] }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          throw new Error(`Unexpected fetch during Google OAuth test: ${url}`);
+        },
+      );
 
     try {
       // 1. Start: redirects to Google with PKCE + state stored server-side.
@@ -279,9 +291,7 @@ describe('Alpona E-Commerce API (e2e)', () => {
       );
       expect(stateRow).toBeDefined();
       expect(stateRow.code_verifier).toBeTruthy();
-      expect(stateRow.nonce).toBe(
-        authorizeUrl.searchParams.get('nonce'),
-      );
+      expect(stateRow.nonce).toBe(authorizeUrl.searchParams.get('nonce'));
 
       // 2. Callback: exchanges code, verifies id_token, redirects to SPA with one-time code.
       nextIdToken = signIdToken(makeClaims(stateRow.nonce));
@@ -444,19 +454,48 @@ describe('Alpona E-Commerce API (e2e)', () => {
       email: 'nusrat@example.com',
       phone: '01712345678',
       subject: 'Kurti size exchange',
-      message: 'I would like to exchange a kurti purchased at the Dhanmondi outlet.',
+      message:
+        'I would like to exchange a kurti purchased at the Dhanmondi outlet.',
       branchId: 'out-dhanmondi',
     };
 
     // Validation & whitelist enforcement (each attempt uses a fresh client IP
     // so the submission rate limit does not interfere with the assertions).
-    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.1').send({ ...payload, email: 'not-an-email' }).expect(400);
-    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.2').send({ ...payload, phone: '12345' }).expect(400);
-    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.3').send({ ...payload, name: '' }).expect(400);
-    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.4').send({ ...payload, message: 'short' }).expect(400);
-    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.5').send({ ...payload, branchId: 'out-missing' }).expect(400);
-    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.6').send({ ...payload, isAdmin: true }).expect(400);
-    await request(server).post('/api/v1/contact-messages').set('X-Forwarded-For', '10.9.0.7').send({ ...payload, subject: 'x' }).expect(400);
+    await request(server)
+      .post('/api/v1/contact-messages')
+      .set('X-Forwarded-For', '10.9.0.1')
+      .send({ ...payload, email: 'not-an-email' })
+      .expect(400);
+    await request(server)
+      .post('/api/v1/contact-messages')
+      .set('X-Forwarded-For', '10.9.0.2')
+      .send({ ...payload, phone: '12345' })
+      .expect(400);
+    await request(server)
+      .post('/api/v1/contact-messages')
+      .set('X-Forwarded-For', '10.9.0.3')
+      .send({ ...payload, name: '' })
+      .expect(400);
+    await request(server)
+      .post('/api/v1/contact-messages')
+      .set('X-Forwarded-For', '10.9.0.4')
+      .send({ ...payload, message: 'short' })
+      .expect(400);
+    await request(server)
+      .post('/api/v1/contact-messages')
+      .set('X-Forwarded-For', '10.9.0.5')
+      .send({ ...payload, branchId: 'out-missing' })
+      .expect(400);
+    await request(server)
+      .post('/api/v1/contact-messages')
+      .set('X-Forwarded-For', '10.9.0.6')
+      .send({ ...payload, isAdmin: true })
+      .expect(400);
+    await request(server)
+      .post('/api/v1/contact-messages')
+      .set('X-Forwarded-For', '10.9.0.7')
+      .send({ ...payload, subject: 'x' })
+      .expect(400);
 
     const dhanmondi = await request(server)
       .post('/api/v1/contact-messages')
@@ -483,7 +522,8 @@ describe('Alpona E-Commerce API (e2e)', () => {
         ...payload,
         email: 'ctg.buyer@example.com',
         subject: 'Chattogram pickup',
-        message: 'Can I collect my online order from the Chattogram GEC outlet?',
+        message:
+          'Can I collect my online order from the Chattogram GEC outlet?',
         branchId: 'out-ctg',
       })
       .expect(201);
@@ -496,7 +536,8 @@ describe('Alpona E-Commerce API (e2e)', () => {
         email: 'online.buyer@example.com',
         phone: '+8801812345678',
         subject: 'Online order question',
-        message: 'Does the jamdani panjabi have a matching fabric swatch available?',
+        message:
+          'Does the jamdani panjabi have a matching fabric swatch available?',
       })
       .expect(201);
 
@@ -505,12 +546,16 @@ describe('Alpona E-Commerce API (e2e)', () => {
       [[dhanmondi.body.id, ctg.body.id, globalMsg.body.id]],
     );
     expect(stored).toHaveLength(3);
-    expect(stored.find((r) => r.id === dhanmondi.body.id).branch_id).toBe('out-dhanmondi');
+    expect(stored.find((r) => r.id === dhanmondi.body.id).branch_id).toBe(
+      'out-dhanmondi',
+    );
     expect(stored.find((r) => r.id === globalMsg.body.id).branch_id).toBeNull();
 
     // Public users cannot read the inbox.
     await request(server).get('/api/v1/contact-messages').expect(401);
-    await request(server).get(`/api/v1/contact-messages/${dhanmondi.body.id}`).expect(401);
+    await request(server)
+      .get(`/api/v1/contact-messages/${dhanmondi.body.id}`)
+      .expect(401);
     await request(server)
       .get('/api/v1/contact-messages')
       .set('Authorization', `Bearer ${customerToken}`)
@@ -624,7 +669,9 @@ describe('Alpona E-Commerce API (e2e)', () => {
       .set('Authorization', `Bearer ${salesToken}`)
       .send({ adminNotes: 'Called customer; exchange approved for Saturday.' })
       .expect(200);
-    expect(notes.body.adminNotes).toBe('Called customer; exchange approved for Saturday.');
+    expect(notes.body.adminNotes).toBe(
+      'Called customer; exchange approved for Saturday.',
+    );
 
     // Sales cannot assign; managers can assign within their branch scope.
     await request(server)
@@ -682,7 +729,11 @@ describe('Alpona E-Commerce API (e2e)', () => {
       [dhanmondi.body.id],
     );
     expect(auditRows.map((r) => r.action)).toEqual(
-      expect.arrayContaining(['contact:status', 'contact:notes', 'contact:assign']),
+      expect.arrayContaining([
+        'contact:status',
+        'contact:notes',
+        'contact:assign',
+      ]),
     );
   });
 
@@ -727,14 +778,19 @@ describe('Alpona E-Commerce API (e2e)', () => {
         email: account.email,
         role: account.role,
       });
-      expect([...login.body.user.outletIds].sort()).toEqual([...account.outlets].sort());
+      expect([...login.body.user.outletIds].sort()).toEqual(
+        [...account.outlets].sort(),
+      );
       tokens[account.role] = login.body.accessToken;
 
       const me = await request(server)
         .get('/api/v1/auth/me')
         .set('Authorization', `Bearer ${login.body.accessToken}`)
         .expect(200);
-      expect(me.body).toMatchObject({ email: account.email, role: account.role });
+      expect(me.body).toMatchObject({
+        email: account.email,
+        role: account.role,
+      });
     }
 
     // Email field alias and wrong-password rejection.
@@ -751,17 +807,41 @@ describe('Alpona E-Commerce API (e2e)', () => {
     await request(server).get('/api/v1/auth/me').expect(401);
 
     // Staff directory is admin-only (settings:users:manage).
-    const staffAccess: Record<string, number> = { admin: 200, manager: 403, sales: 403, customer: 403 };
+    const staffAccess: Record<string, number> = {
+      admin: 200,
+      manager: 403,
+      sales: 403,
+      customer: 403,
+    };
     // Customers CRM is available to all three staff roles (customer:read).
-    const customerAccess: Record<string, number> = { admin: 200, manager: 200, sales: 200, customer: 403 };
+    const customerAccess: Record<string, number> = {
+      admin: 200,
+      manager: 200,
+      sales: 200,
+      customer: 403,
+    };
     // Contact inbox is branch-scoped staff-only (contact:read).
-    const inboxAccess: Record<string, number> = { admin: 200, manager: 200, sales: 200, customer: 403 };
+    const inboxAccess: Record<string, number> = {
+      admin: 200,
+      manager: 200,
+      sales: 200,
+      customer: 403,
+    };
 
     for (const account of accounts) {
       const auth = `Bearer ${tokens[account.role]}`;
-      await request(server).get('/api/v1/staff').set('Authorization', auth).expect(staffAccess[account.role]);
-      await request(server).get('/api/v1/customers').set('Authorization', auth).expect(customerAccess[account.role]);
-      await request(server).get('/api/v1/contact-messages').set('Authorization', auth).expect(inboxAccess[account.role]);
+      await request(server)
+        .get('/api/v1/staff')
+        .set('Authorization', auth)
+        .expect(staffAccess[account.role]);
+      await request(server)
+        .get('/api/v1/customers')
+        .set('Authorization', auth)
+        .expect(customerAccess[account.role]);
+      await request(server)
+        .get('/api/v1/contact-messages')
+        .set('Authorization', auth)
+        .expect(inboxAccess[account.role]);
 
       // Assignment is admin/manager only (contact:assign). Allowed roles pass
       // the permission gate and hit the 404 for the unknown message id.
@@ -769,7 +849,9 @@ describe('Alpona E-Commerce API (e2e)', () => {
         .patch('/api/v1/contact-messages/msg-does-not-exist/assign')
         .set('Authorization', auth)
         .send({ assignedTo: 'usr-sales' })
-        .expect(account.role === 'admin' || account.role === 'manager' ? 404 : 403);
+        .expect(
+          account.role === 'admin' || account.role === 'manager' ? 404 : 403,
+        );
 
       // Status updates: staff roles reach the 404, customers are forbidden.
       await request(server)
@@ -835,52 +917,82 @@ describe('Alpona E-Commerce API (e2e)', () => {
 
     const fetchSpy = jest
       .spyOn(globalThis, 'fetch')
-      .mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = new URL(
-          typeof input === 'string'
-            ? input
-            : input instanceof URL
-              ? input.toString()
-              : input.url,
-        );
-        if (url.origin === 'https://graph.facebook.com' && url.pathname === '/v23.0/oauth/access_token') {
-          if (tokenExchangeError) {
-            return json(
-              { error: { message: tokenExchangeError, type: 'OAuthException', code: 100 } },
-              400,
+      .mockImplementation(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = new URL(
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url,
+          );
+          if (
+            url.origin === 'https://graph.facebook.com' &&
+            url.pathname === '/v23.0/oauth/access_token'
+          ) {
+            if (tokenExchangeError) {
+              return json(
+                {
+                  error: {
+                    message: tokenExchangeError,
+                    type: 'OAuthException',
+                    code: 100,
+                  },
+                },
+                400,
+              );
+            }
+            expect(url.searchParams.get('code')).toBe('valid-facebook-code');
+            expect(url.searchParams.get('client_id')).toBe(
+              'e2e-facebook-app-id',
             );
+            expect(url.searchParams.get('client_secret')).toBe(
+              'e2e-facebook-app-secret',
+            );
+            expect(url.searchParams.get('redirect_uri')).toBe(
+              'http://localhost:4000/api/v1/auth/facebook/callback',
+            );
+            return json({
+              access_token: 'fb-e2e-access-token',
+              token_type: 'bearer',
+            });
           }
-          expect(url.searchParams.get('code')).toBe('valid-facebook-code');
-          expect(url.searchParams.get('client_id')).toBe('e2e-facebook-app-id');
-          expect(url.searchParams.get('client_secret')).toBe('e2e-facebook-app-secret');
-          expect(url.searchParams.get('redirect_uri')).toBe(
-            'http://localhost:4000/api/v1/auth/facebook/callback',
+          if (
+            url.origin === 'https://graph.facebook.com' &&
+            url.pathname === '/v23.0/debug_token'
+          ) {
+            expect(url.searchParams.get('input_token')).toBe(
+              'fb-e2e-access-token',
+            );
+            expect(url.searchParams.get('access_token')).toBe(
+              'e2e-facebook-app-id|e2e-facebook-app-secret',
+            );
+            return json({
+              data: {
+                app_id: debugAppId,
+                is_valid: tokenValid,
+                user_id: nextProfile.id,
+                type: 'USER',
+                scopes: ['email', 'public_profile'],
+              },
+            });
+          }
+          if (
+            url.origin === 'https://graph.facebook.com' &&
+            url.pathname === '/v23.0/me'
+          ) {
+            expect(url.searchParams.get('fields')).toBe('id,name,email');
+            expect(url.searchParams.get('access_token')).toBe(
+              'fb-e2e-access-token',
+            );
+            expect(url.searchParams.get('appsecret_proof')).toBe(expectedProof);
+            return json(nextProfile);
+          }
+          throw new Error(
+            `Unexpected fetch during Facebook OAuth test: ${url.toString()}`,
           );
-          return json({ access_token: 'fb-e2e-access-token', token_type: 'bearer' });
-        }
-        if (url.origin === 'https://graph.facebook.com' && url.pathname === '/v23.0/debug_token') {
-          expect(url.searchParams.get('input_token')).toBe('fb-e2e-access-token');
-          expect(url.searchParams.get('access_token')).toBe(
-            'e2e-facebook-app-id|e2e-facebook-app-secret',
-          );
-          return json({
-            data: {
-              app_id: debugAppId,
-              is_valid: tokenValid,
-              user_id: nextProfile.id,
-              type: 'USER',
-              scopes: ['email', 'public_profile'],
-            },
-          });
-        }
-        if (url.origin === 'https://graph.facebook.com' && url.pathname === '/v23.0/me') {
-          expect(url.searchParams.get('fields')).toBe('id,name,email');
-          expect(url.searchParams.get('access_token')).toBe('fb-e2e-access-token');
-          expect(url.searchParams.get('appsecret_proof')).toBe(expectedProof);
-          return json(nextProfile);
-        }
-        throw new Error(`Unexpected fetch during Facebook OAuth test: ${url.toString()}`);
-      });
+        },
+      );
 
     const startFlow = async () => {
       const start = await request(app.getHttpServer())
@@ -888,7 +1000,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
         .expect(302);
       const authorizeUrl = new URL(start.headers.location);
       const state = authorizeUrl.searchParams.get('state') as string;
-      const stateRow = await db.one('SELECT * FROM oauth_states WHERE state = $1', [state]);
+      const stateRow = await db.one(
+        'SELECT * FROM oauth_states WHERE state = $1',
+        [state],
+      );
       return { authorizeUrl, state, stateRow };
     };
     const callbackWith = (query: Record<string, string>) =>
@@ -903,9 +1018,13 @@ describe('Alpona E-Commerce API (e2e)', () => {
       expect(`${first.authorizeUrl.origin}${first.authorizeUrl.pathname}`).toBe(
         'https://www.facebook.com/v23.0/dialog/oauth',
       );
-      expect(first.authorizeUrl.searchParams.get('client_id')).toBe('e2e-facebook-app-id');
+      expect(first.authorizeUrl.searchParams.get('client_id')).toBe(
+        'e2e-facebook-app-id',
+      );
       expect(first.authorizeUrl.searchParams.get('response_type')).toBe('code');
-      expect(first.authorizeUrl.searchParams.get('scope')).toBe('email,public_profile');
+      expect(first.authorizeUrl.searchParams.get('scope')).toBe(
+        'email,public_profile',
+      );
       expect(first.authorizeUrl.searchParams.get('redirect_uri')).toBe(
         'http://localhost:4000/api/v1/auth/facebook/callback',
       );
@@ -916,16 +1035,20 @@ describe('Alpona E-Commerce API (e2e)', () => {
       );
 
       // 2. Callback: exchanges the code, verifies the token/profile, returns a one-time SPA code.
-      const callback = await callbackWith({ code: 'valid-facebook-code', state: first.state });
+      const callback = await callbackWith({
+        code: 'valid-facebook-code',
+        state: first.state,
+      });
       const frontendRedirect = new URL(callback.headers.location);
       expect(frontendRedirect.origin).toBe('http://localhost:3001');
       expect(frontendRedirect.pathname).toBe('/auth');
       expect(frontendRedirect.searchParams.get('facebook_error')).toBeNull();
       const oneTimeCode = frontendRedirect.searchParams.get('facebook_code');
       expect(oneTimeCode).toBeTruthy();
-      const stateAfter = await db.one('SELECT * FROM oauth_states WHERE state = $1', [
-        first.state,
-      ]);
+      const stateAfter = await db.one(
+        'SELECT * FROM oauth_states WHERE state = $1',
+        [first.state],
+      );
       expect(stateAfter).toBeUndefined();
 
       // 3. Exchange the one-time code for the app JWT; replay must fail.
@@ -943,9 +1066,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
       expect(createdUser.facebook_sub).toBe('fb-e2e-buyer');
       expect(createdUser.google_sub).toBeNull();
       expect(createdUser.role).toBe('customer');
-      const createdCustomer = await db.one('SELECT * FROM customers WHERE user_id = $1', [
-        createdUser.id,
-      ]);
+      const createdCustomer = await db.one(
+        'SELECT * FROM customers WHERE user_id = $1',
+        [createdUser.id],
+      );
       expect(createdCustomer).toBeDefined();
       const me = await request(app.getHttpServer())
         .get('/api/v1/auth/me')
@@ -973,9 +1097,9 @@ describe('Alpona E-Commerce API (e2e)', () => {
         code: 'valid-facebook-code',
         state: second.state,
       });
-      const secondCode = new URL(secondCallback.headers.location).searchParams.get(
-        'facebook_code',
-      );
+      const secondCode = new URL(
+        secondCallback.headers.location,
+      ).searchParams.get('facebook_code');
       const secondExchange = await request(app.getHttpServer())
         .post('/api/v1/auth/facebook/exchange')
         .send({ code: secondCode })
@@ -988,18 +1112,28 @@ describe('Alpona E-Commerce API (e2e)', () => {
       expect(linkedRows).toHaveLength(1);
 
       // 5. Invalid, replayed and missing state are rejected.
-      const invalidState = await callbackWith({ code: 'valid-facebook-code', state: 'unknown-state' });
-      expect(new URL(invalidState.headers.location).searchParams.get('facebook_error')).toBe(
-        'invalid_state',
-      );
-      const replayedState = await callbackWith({ code: 'valid-facebook-code', state: first.state });
-      expect(new URL(replayedState.headers.location).searchParams.get('facebook_error')).toBe(
-        'invalid_state',
-      );
+      const invalidState = await callbackWith({
+        code: 'valid-facebook-code',
+        state: 'unknown-state',
+      });
+      expect(
+        new URL(invalidState.headers.location).searchParams.get(
+          'facebook_error',
+        ),
+      ).toBe('invalid_state');
+      const replayedState = await callbackWith({
+        code: 'valid-facebook-code',
+        state: first.state,
+      });
+      expect(
+        new URL(replayedState.headers.location).searchParams.get(
+          'facebook_error',
+        ),
+      ).toBe('invalid_state');
       const noState = await callbackWith({ code: 'valid-facebook-code' });
-      expect(new URL(noState.headers.location).searchParams.get('facebook_error')).toBe(
-        'invalid_state',
-      );
+      expect(
+        new URL(noState.headers.location).searchParams.get('facebook_error'),
+      ).toBe('invalid_state');
 
       // 6. User cancellation (denied consent) is reported distinctly and clears state.
       const deniedStart = await startFlow();
@@ -1008,31 +1142,44 @@ describe('Alpona E-Commerce API (e2e)', () => {
         error_reason: 'user_denied',
         state: deniedStart.state,
       });
-      expect(new URL(denied.headers.location).searchParams.get('facebook_error')).toBe(
-        'access_denied',
-      );
-      expect(await db.one('SELECT * FROM oauth_states WHERE state = $1', [deniedStart.state])).toBeUndefined();
+      expect(
+        new URL(denied.headers.location).searchParams.get('facebook_error'),
+      ).toBe('access_denied');
+      expect(
+        await db.one('SELECT * FROM oauth_states WHERE state = $1', [
+          deniedStart.state,
+        ]),
+      ).toBeUndefined();
 
       // 7. Missing authorization code.
       const missingCodeStart = await startFlow();
       const missingCode = await callbackWith({ state: missingCodeStart.state });
-      expect(new URL(missingCode.headers.location).searchParams.get('facebook_error')).toBe(
-        'missing_code',
-      );
+      expect(
+        new URL(missingCode.headers.location).searchParams.get(
+          'facebook_error',
+        ),
+      ).toBe('missing_code');
 
       // 8. Staff emails are refused through Facebook login.
-      nextProfile = { id: 'fb-e2e-staff', name: 'System Admin', email: 'admin@alpona.com' };
+      nextProfile = {
+        id: 'fb-e2e-staff',
+        name: 'System Admin',
+        email: 'admin@alpona.com',
+      };
       const staffStart = await startFlow();
       const staffCallback = await callbackWith({
         code: 'valid-facebook-code',
         state: staffStart.state,
       });
-      expect(new URL(staffCallback.headers.location).searchParams.get('facebook_error')).toBe(
-        'staff_not_allowed',
+      expect(
+        new URL(staffCallback.headers.location).searchParams.get(
+          'facebook_error',
+        ),
+      ).toBe('staff_not_allowed');
+      const staffLinked = await db.one(
+        'SELECT * FROM users WHERE facebook_sub = $1',
+        ['fb-e2e-staff'],
       );
-      const staffLinked = await db.one('SELECT * FROM users WHERE facebook_sub = $1', [
-        'fb-e2e-staff',
-      ]);
       expect(staffLinked).toBeUndefined();
 
       // 9. Facebook accounts without an email are refused with a clear reason.
@@ -1042,21 +1189,29 @@ describe('Alpona E-Commerce API (e2e)', () => {
         code: 'valid-facebook-code',
         state: noEmailStart.state,
       });
-      expect(new URL(noEmailCallback.headers.location).searchParams.get('facebook_error')).toBe(
-        'email_unavailable',
-      );
+      expect(
+        new URL(noEmailCallback.headers.location).searchParams.get(
+          'facebook_error',
+        ),
+      ).toBe('email_unavailable');
 
       // 10. Tokens that are invalid or belong to another app are rejected.
       tokenValid = false;
-      nextProfile = { id: 'fb-e2e-bad', email: 'bad.token@example.com', name: 'Bad Token' };
+      nextProfile = {
+        id: 'fb-e2e-bad',
+        email: 'bad.token@example.com',
+        name: 'Bad Token',
+      };
       const invalidTokenStart = await startFlow();
       const invalidTokenCallback = await callbackWith({
         code: 'valid-facebook-code',
         state: invalidTokenStart.state,
       });
-      expect(new URL(invalidTokenCallback.headers.location).searchParams.get('facebook_error')).toBe(
-        'facebook_auth_failed',
-      );
+      expect(
+        new URL(invalidTokenCallback.headers.location).searchParams.get(
+          'facebook_error',
+        ),
+      ).toBe('facebook_auth_failed');
       tokenValid = true;
       debugAppId = 'some-other-app';
       const wrongAppStart = await startFlow();
@@ -1064,9 +1219,11 @@ describe('Alpona E-Commerce API (e2e)', () => {
         code: 'valid-facebook-code',
         state: wrongAppStart.state,
       });
-      expect(new URL(wrongAppCallback.headers.location).searchParams.get('facebook_error')).toBe(
-        'facebook_auth_failed',
-      );
+      expect(
+        new URL(wrongAppCallback.headers.location).searchParams.get(
+          'facebook_error',
+        ),
+      ).toBe('facebook_auth_failed');
       debugAppId = 'e2e-facebook-app-id';
 
       // 11. Authorization-code exchange failures surface as a generic Facebook error.
@@ -1076,9 +1233,11 @@ describe('Alpona E-Commerce API (e2e)', () => {
         code: 'valid-facebook-code',
         state: expiredCodeStart.state,
       });
-      expect(new URL(expiredCodeCallback.headers.location).searchParams.get('facebook_error')).toBe(
-        'facebook_auth_failed',
-      );
+      expect(
+        new URL(expiredCodeCallback.headers.location).searchParams.get(
+          'facebook_error',
+        ),
+      ).toBe('facebook_auth_failed');
       tokenExchangeError = null;
 
       // 12. Unconfigured server redirects to the SPA with a not_configured marker.
@@ -1087,14 +1246,18 @@ describe('Alpona E-Commerce API (e2e)', () => {
         .get('/api/v1/auth/facebook/start')
         .expect(302);
       expect(
-        new URL(unconfiguredStart.headers.location).searchParams.get('facebook_error'),
+        new URL(unconfiguredStart.headers.location).searchParams.get(
+          'facebook_error',
+        ),
       ).toBe('not_configured');
       const unconfiguredCallback = await callbackWith({
         code: 'valid-facebook-code',
         state: 'any-state',
       });
       expect(
-        new URL(unconfiguredCallback.headers.location).searchParams.get('facebook_error'),
+        new URL(unconfiguredCallback.headers.location).searchParams.get(
+          'facebook_error',
+        ),
       ).toBe('not_configured');
     } finally {
       fetchSpy.mockRestore();
@@ -1117,7 +1280,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
       );
       return { onHand: Number(row.on_hand), reserved: Number(row.reserved) };
     };
-    const checkout = async (paymentMethod: 'BKASH' | 'COD' | 'SSLCOMMERZ', quantity = 1) => {
+    const checkout = async (
+      paymentMethod: 'BKASH' | 'COD' | 'SSLCOMMERZ',
+      quantity = 1,
+    ) => {
       const res = await request(server)
         .post('/api/v1/checkout')
         .set('Idempotency-Key', `pay-e2e-${randomUUID()}`)
@@ -1144,7 +1310,12 @@ describe('Alpona E-Commerce API (e2e)', () => {
           paymentMethod: string;
           grandTotalPoisha: number;
         };
-        paymentAttempt?: { id: string; status: string; method: string; amountPoisha: number };
+        paymentAttempt?: {
+          id: string;
+          status: string;
+          method: string;
+          amountPoisha: number;
+        };
       };
     };
 
@@ -1155,10 +1326,15 @@ describe('Alpona E-Commerce API (e2e)', () => {
     expect(order1.order.paymentStatus).toBe('UNPAID');
     expect(order1.order.paymentMethod).toBe('BKASH');
     expect(order1.paymentAttempt?.status).toBe('INITIATED');
-    expect(order1.paymentAttempt?.amountPoisha).toBe(order1.order.grandTotalPoisha);
+    expect(order1.paymentAttempt?.amountPoisha).toBe(
+      order1.order.grandTotalPoisha,
+    );
     const attempt1Id = order1.paymentAttempt!.id;
     const afterCheckout = await stockOf();
-    expect(afterCheckout).toEqual({ onHand: base.onHand, reserved: base.reserved + 1 });
+    expect(afterCheckout).toEqual({
+      onHand: base.onHand,
+      reserved: base.reserved + 1,
+    });
 
     // Payment initiation returns the (sandbox) gateway redirect details.
     const initiated = await request(server)
@@ -1167,14 +1343,23 @@ describe('Alpona E-Commerce API (e2e)', () => {
       .expect(201);
     expect(initiated.body.paymentAttemptId).toBe(attempt1Id);
     expect(initiated.body.gatewayPaymentId).toMatch(/^GW-/);
-    expect(initiated.body.redirectUrl).toContain('sandbox.gateway.alpona.example/pay/');
-    const initiatedRow = await db.one('SELECT * FROM payment_attempts WHERE id = $1', [attempt1Id]);
+    expect(initiated.body.redirectUrl).toContain(
+      'sandbox.gateway.alpona.example/pay/',
+    );
+    const initiatedRow = await db.one(
+      'SELECT * FROM payment_attempts WHERE id = $1',
+      [attempt1Id],
+    );
     expect(initiatedRow.status).toBe('PENDING_GATEWAY');
 
     // Guard rails: wrong order / amount are rejected without touching the attempt.
     await request(server)
       .post('/api/v1/payments/verify')
-      .send({ paymentAttemptId: attempt1Id, orderId: 'ord-not-this-one', outcome: 'success' })
+      .send({
+        paymentAttemptId: attempt1Id,
+        orderId: 'ord-not-this-one',
+        outcome: 'success',
+      })
       .expect(400);
     await request(server)
       .post('/api/v1/payments/verify')
@@ -1186,7 +1371,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
       })
       .expect(400);
     await request(server).post('/api/v1/payments/verify').send({}).expect(400);
-    await request(server).post('/api/v1/payments/initiate').send({}).expect(400);
+    await request(server)
+      .post('/api/v1/payments/initiate')
+      .send({})
+      .expect(400);
     await request(server)
       .post('/api/v1/payments/initiate')
       .send({ orderId: 'ord-missing' })
@@ -1201,7 +1389,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
     expect(failed.body.reason).toBe('insufficient_balance');
     expect(failed.body.trxId).toBeNull();
     expect(failed.body.order.paymentStatus).toBe('UNPAID');
-    const failedRow = await db.one('SELECT * FROM payment_attempts WHERE id = $1', [attempt1Id]);
+    const failedRow = await db.one(
+      'SELECT * FROM payment_attempts WHERE id = $1',
+      [attempt1Id],
+    );
     expect(failedRow.status).toBe('FAILED');
     expect(failedRow.trx_id).toBeNull();
     expect(await stockOf()).toEqual(afterCheckout);
@@ -1215,7 +1406,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
     expect(attempt2Id).not.toBe(attempt1Id);
     expect(retried.body.attempt.status).toBe('INITIATED');
     expect(retried.body.order.paymentMethod).toBe('BKASH');
-    const oldAttempt = await db.one('SELECT status FROM payment_attempts WHERE id = $1', [attempt1Id]);
+    const oldAttempt = await db.one(
+      'SELECT status FROM payment_attempts WHERE id = $1',
+      [attempt1Id],
+    );
     // The failed attempt stays in the history as FAILED; only open attempts are cancelled on retry.
     expect(oldAttempt.status).toBe('FAILED');
     expect(await stockOf()).toEqual(afterCheckout);
@@ -1237,15 +1431,24 @@ describe('Alpona E-Commerce API (e2e)', () => {
     expect(paid.body.trxId).toBe(trxId);
     expect(paid.body.order.status).toBe('CONFIRMED');
     expect(paid.body.order.paymentStatus).toBe('PAID');
-    const orderRow = await db.one('SELECT status, payment_status FROM orders WHERE id = $1', [order1.order.id]);
-    expect(orderRow).toMatchObject({ status: 'CONFIRMED', payment_status: 'PAID' });
+    const orderRow = await db.one(
+      'SELECT status, payment_status FROM orders WHERE id = $1',
+      [order1.order.id],
+    );
+    expect(orderRow).toMatchObject({
+      status: 'CONFIRMED',
+      payment_status: 'PAID',
+    });
     const reservationRow = await db.one(
       'SELECT status FROM stock_reservations WHERE order_id = $1 ORDER BY id DESC LIMIT 1',
       [order1.order.id],
     );
     expect(reservationRow.status).toBe('COMMITTED');
     const afterPaid = await stockOf();
-    expect(afterPaid).toEqual({ onHand: base.onHand - 1, reserved: base.reserved });
+    expect(afterPaid).toEqual({
+      onHand: base.onHand - 1,
+      reserved: base.reserved,
+    });
     const movementsAfterPaid = await db.rows(
       "SELECT delta, reason FROM stock_movements WHERE reference_id = $1 AND reason = 'ORDER_DEDUCT'",
       [order1.order.id],
@@ -1275,10 +1478,20 @@ describe('Alpona E-Commerce API (e2e)', () => {
       .expect(201);
     await request(server)
       .post('/api/v1/payments/verify')
-      .send({ paymentAttemptId: order2.paymentAttempt!.id, trxId, outcome: 'success' })
+      .send({
+        paymentAttemptId: order2.paymentAttempt!.id,
+        trxId,
+        outcome: 'success',
+      })
       .expect(400);
-    const order2Row = await db.one('SELECT status, payment_status FROM orders WHERE id = $1', [order2.order.id]);
-    expect(order2Row).toMatchObject({ status: 'PENDING_PAYMENT', payment_status: 'UNPAID' });
+    const order2Row = await db.one(
+      'SELECT status, payment_status FROM orders WHERE id = $1',
+      [order2.order.id],
+    );
+    expect(order2Row).toMatchObject({
+      status: 'PENDING_PAYMENT',
+      payment_status: 'UNPAID',
+    });
 
     // Paid orders cannot be retried.
     await request(server)
@@ -1297,9 +1510,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
       onHand: beforeCod.onHand - 1,
       reserved: beforeCod.reserved,
     });
-    const codAttempts = await db.rows('SELECT id FROM payment_attempts WHERE order_id = $1', [
-      cod.order.id,
-    ]);
+    const codAttempts = await db.rows(
+      'SELECT id FROM payment_attempts WHERE order_id = $1',
+      [cod.order.id],
+    );
     expect(codAttempts).toHaveLength(0);
 
     // --- Switching an unpaid online order to COD converts its reservation. ---
@@ -1324,9 +1538,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
     );
     expect(switchedMovements).toHaveLength(1);
     expect(Number(switchedMovements[0].delta)).toBe(-2);
-    const cancelledAttempt = await db.one('SELECT status FROM payment_attempts WHERE id = $1', [
-      onlineForCod.paymentAttempt!.id,
-    ]);
+    const cancelledAttempt = await db.one(
+      'SELECT status FROM payment_attempts WHERE id = $1',
+      [onlineForCod.paymentAttempt!.id],
+    );
     expect(cancelledAttempt.status).toBe('CANCELLED');
 
     // Unsupported retry method is rejected by DTO validation.
@@ -1387,44 +1602,55 @@ describe('Alpona E-Commerce API (e2e)', () => {
 
     const fetchSpy = jest
       .spyOn(globalThis, 'fetch')
-      .mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url =
-          typeof input === 'string'
-            ? input
-            : input instanceof URL
-              ? input.toString()
-              : input.url;
-        if (url === 'https://sandbox.sslcommerz.com/gwprocess/v4/api.php') {
-          initiateCalls += 1;
-          const body = String(init?.body ?? '');
-          expect(body).toContain(`tran_id=${attemptId}`);
-          expect(body).toContain(`total_amount=${(order.grandTotalPoisha / 100).toFixed(2)}`);
-          expect(body).toContain('store_id=');
-          expect(body).toContain('cus_phone=01712345678');
-          expect(body).toContain('success_url=');
-          return json({
-            status: 'SUCCESS',
-            GatewayPageURL: 'https://sandbox.sslcommerz.com/EasyCheckOut/test-e2e-session',
-            sessionkey: 'e2e-session-key-001',
-          });
-        }
-        if (url.startsWith('https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php')) {
-          validateCalls += 1;
-          const parsed = new URL(url);
-          expect(parsed.searchParams.get('store_id')).toBeTruthy();
-          expect(parsed.searchParams.get('store_passwd')).toBeTruthy();
-          expect(parsed.searchParams.get('val_id')).toBe('val-e2e-001');
-          return json({
-            status: validationStatus,
-            tran_id: processedTranId,
-            amount: validationAmount,
-            currency: 'BDT',
-            bank_tran_id: 'BANK-E2E-001',
-            val_id: 'val-e2e-001',
-          });
-        }
-        throw new Error(`Unexpected fetch during SSLCommerz e2e test: ${url}`);
-      });
+      .mockImplementation(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url =
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          if (url === 'https://sandbox.sslcommerz.com/gwprocess/v4/api.php') {
+            initiateCalls += 1;
+            const body = String(init?.body ?? '');
+            expect(body).toContain(`tran_id=${attemptId}`);
+            expect(body).toContain(
+              `total_amount=${(order.grandTotalPoisha / 100).toFixed(2)}`,
+            );
+            expect(body).toContain('store_id=');
+            expect(body).toContain('cus_phone=01712345678');
+            expect(body).toContain('success_url=');
+            return json({
+              status: 'SUCCESS',
+              GatewayPageURL:
+                'https://sandbox.sslcommerz.com/EasyCheckOut/test-e2e-session',
+              sessionkey: 'e2e-session-key-001',
+            });
+          }
+          if (
+            url.startsWith(
+              'https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php',
+            )
+          ) {
+            validateCalls += 1;
+            const parsed = new URL(url);
+            expect(parsed.searchParams.get('store_id')).toBeTruthy();
+            expect(parsed.searchParams.get('store_passwd')).toBeTruthy();
+            expect(parsed.searchParams.get('val_id')).toBe('val-e2e-001');
+            return json({
+              status: validationStatus,
+              tran_id: processedTranId,
+              amount: validationAmount,
+              currency: 'BDT',
+              bank_tran_id: 'BANK-E2E-001',
+              val_id: 'val-e2e-001',
+            });
+          }
+          throw new Error(
+            `Unexpected fetch during SSLCommerz e2e test: ${url}`,
+          );
+        },
+      );
 
     try {
       // Initiate calls the sandbox gateway process API and stores the session key.
@@ -1436,14 +1662,21 @@ describe('Alpona E-Commerce API (e2e)', () => {
       expect(initiated.body).toEqual({
         paymentAttemptId: attemptId,
         gatewayPaymentId: 'e2e-session-key-001',
-        redirectUrl: 'https://sandbox.sslcommerz.com/EasyCheckOut/test-e2e-session',
+        redirectUrl:
+          'https://sandbox.sslcommerz.com/EasyCheckOut/test-e2e-session',
       });
-      const attemptRow = await db.one('SELECT * FROM payment_attempts WHERE id = $1', [attemptId]);
+      const attemptRow = await db.one(
+        'SELECT * FROM payment_attempts WHERE id = $1',
+        [attemptId],
+      );
       expect(attemptRow.status).toBe('PENDING_GATEWAY');
       expect(attemptRow.gateway_payment_id).toBe('e2e-session-key-001');
 
       // Webhook validation guards.
-      await request(server).post('/api/v1/webhooks/sslcommerz').send({}).expect(400);
+      await request(server)
+        .post('/api/v1/webhooks/sslcommerz')
+        .send({})
+        .expect(400);
 
       validationAmount = '1.00';
       await request(server)
@@ -1468,9 +1701,18 @@ describe('Alpona E-Commerce API (e2e)', () => {
       processedTranId = attemptId;
 
       // None of the rejected webhooks changed the order.
-      const unpaid = await db.one('SELECT status, payment_status FROM orders WHERE id = $1', [order.id]);
-      expect(unpaid).toMatchObject({ status: 'PENDING_PAYMENT', payment_status: 'UNPAID' });
-      expect(await stockOf()).toEqual({ onHand: base.onHand, reserved: base.reserved + 1 });
+      const unpaid = await db.one(
+        'SELECT status, payment_status FROM orders WHERE id = $1',
+        [order.id],
+      );
+      expect(unpaid).toMatchObject({
+        status: 'PENDING_PAYMENT',
+        payment_status: 'UNPAID',
+      });
+      expect(await stockOf()).toEqual({
+        onHand: base.onHand,
+        reserved: base.reserved + 1,
+      });
 
       // Valid webhook: validates with SSLCommerz, marks PAID/CONFIRMED and deducts stock.
       const webhook = await request(server)
@@ -1480,11 +1722,26 @@ describe('Alpona E-Commerce API (e2e)', () => {
       expect(webhook.body.status).toBe('PAID');
       expect(webhook.body.orderId).toBe(order.id);
       expect(webhook.body.trxId).toBe('BANK-E2E-001');
-      const paid = await db.one('SELECT status, payment_status FROM orders WHERE id = $1', [order.id]);
-      expect(paid).toMatchObject({ status: 'CONFIRMED', payment_status: 'PAID' });
-      expect(await stockOf()).toEqual({ onHand: base.onHand - 1, reserved: base.reserved });
-      const paidAttempt = await db.one('SELECT status, trx_id FROM payment_attempts WHERE id = $1', [attemptId]);
-      expect(paidAttempt).toMatchObject({ status: 'PAID', trx_id: 'BANK-E2E-001' });
+      const paid = await db.one(
+        'SELECT status, payment_status FROM orders WHERE id = $1',
+        [order.id],
+      );
+      expect(paid).toMatchObject({
+        status: 'CONFIRMED',
+        payment_status: 'PAID',
+      });
+      expect(await stockOf()).toEqual({
+        onHand: base.onHand - 1,
+        reserved: base.reserved,
+      });
+      const paidAttempt = await db.one(
+        'SELECT status, trx_id FROM payment_attempts WHERE id = $1',
+        [attemptId],
+      );
+      expect(paidAttempt).toMatchObject({
+        status: 'PAID',
+        trx_id: 'BANK-E2E-001',
+      });
 
       // Browser redirect outcomes sent back to the SPA checkout.
       const success = await request(server)
@@ -1495,13 +1752,33 @@ describe('Alpona E-Commerce API (e2e)', () => {
       expect(successUrl.origin).toBe('http://localhost:3001');
       expect(successUrl.pathname).toBe('/checkout');
       expect(successUrl.searchParams.get('payment')).toBe('success');
-      expect(successUrl.searchParams.get('orderId')).toBe(order.id);
+      // The raw order id is never leaked in the browser URL; a signed,
+      // short-lived one-time token is exchanged for the paid order instead.
+      expect(successUrl.searchParams.get('orderId')).toBeNull();
+      const resultToken = successUrl.searchParams.get('resultToken');
+      expect(resultToken).toBeTruthy();
+
+      // The static `orders/payment-result` route must be reachable without a
+      // bearer token (it must not be shadowed by `orders/:id`).
+      const paymentResult = await request(server)
+        .get('/api/v1/orders/payment-result')
+        .query({ token: resultToken })
+        .expect(200);
+      expect(paymentResult.body.id).toBe(order.id);
+      expect(paymentResult.body.paymentStatus).toBe('PAID');
+
+      await request(server)
+        .get('/api/v1/orders/payment-result')
+        .query({ token: 'not-a-valid-token' })
+        .expect(404);
+      await request(server).get('/api/v1/orders/payment-result').expect(404);
 
       const pending = await request(server)
         .get('/api/v1/payments/sslcommerz/success')
         .expect(302);
       const pendingUrl = new URL(pending.headers.location);
       expect(pendingUrl.searchParams.get('payment')).toBe('pending');
+      expect(pendingUrl.searchParams.get('resultToken')).toBeNull();
 
       for (const outcome of ['fail', 'cancel'] as const) {
         const res = await request(server)
@@ -1510,13 +1787,73 @@ describe('Alpona E-Commerce API (e2e)', () => {
         const url = new URL(res.headers.location);
         expect(url.pathname).toBe('/checkout');
         expect(url.searchParams.get('payment')).toBe(outcome);
+        expect(url.searchParams.get('resultToken')).toBeNull();
+        expect(url.searchParams.get('orderId')).toBeNull();
       }
 
       // The redirect replay uses the idempotent path: stock is not deducted twice.
-      expect(await stockOf()).toEqual({ onHand: base.onHand - 1, reserved: base.reserved });
+      expect(await stockOf()).toEqual({
+        onHand: base.onHand - 1,
+        reserved: base.reserved,
+      });
       expect(validateCalls).toBeGreaterThanOrEqual(2);
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it('public order tracking validates input, accepts +880 phones, and rate-limits abuse', async () => {
+    const order = await db.one(
+      `SELECT order_number, customer_phone
+       FROM orders
+       WHERE customer_phone IS NOT NULL
+       ORDER BY created_at DESC
+       LIMIT 1`,
+    );
+    expect(order).toBeTruthy();
+
+    // Invalid query parameters are rejected before touching the database.
+    await request(app.getHttpServer())
+      .get('/api/v1/orders/track')
+      .query({ orderNumber: order.order_number, phone: 'not-a-phone' })
+      .expect(400);
+    await request(app.getHttpServer()).get('/api/v1/orders/track').expect(400);
+    await request(app.getHttpServer())
+      .post('/api/v1/orders/track/cancel')
+      .send({ orderNumber: order.order_number, phone: '123' })
+      .expect(400);
+
+    // Tracking works without a bearer token and accepts +880 input.
+    const tracked = await request(app.getHttpServer())
+      .get('/api/v1/orders/track')
+      .set('X-Forwarded-For', '203.0.113.10')
+      .query({
+        orderNumber: order.order_number,
+        phone: `+88${order.customer_phone}`,
+      })
+      .expect(200);
+    expect(tracked.body.order.orderNumber).toBe(order.order_number);
+
+    // A wrong phone for a real order number yields 404 (no enumeration leak).
+    await request(app.getHttpServer())
+      .get('/api/v1/orders/track')
+      .set('X-Forwarded-For', '203.0.113.11')
+      .query({ orderNumber: order.order_number, phone: '01719999999' })
+      .expect(404);
+
+    // Public tracking is rate limited per IP.
+    let limited: request.Response | null = null;
+    for (let i = 0; i < 25; i += 1) {
+      const res = await request(app.getHttpServer())
+        .get('/api/v1/orders/track')
+        .set('X-Forwarded-For', '203.0.113.12')
+        .query({ orderNumber: order.order_number, phone: '01719999999' });
+      if (res.status === 429) {
+        limited = res;
+        break;
+      }
+    }
+    expect(limited?.status).toBe(429);
+    expect(String(limited?.body?.message)).toMatch(/Too many requests/);
   });
 });

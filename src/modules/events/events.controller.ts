@@ -1,4 +1,10 @@
-import { Controller, MessageEvent, Query, Sse, UnauthorizedException } from '@nestjs/common';
+import {
+  Controller,
+  MessageEvent,
+  Query,
+  Sse,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { map, Observable } from 'rxjs';
 import { Public } from '../auth/auth.guard';
 import { verifyJwt } from '../../common/utils/crypto.util';
@@ -13,7 +19,9 @@ export class EventsController {
   @Sse('stream')
   stream(@Query('token') token?: string): Observable<MessageEvent> {
     if (!token || !verifyJwt(token, getJwtSecret())) {
-      throw new UnauthorizedException('A valid bearer token query parameter is required');
+      throw new UnauthorizedException(
+        'A valid bearer token query parameter is required',
+      );
     }
     return this.events.stream().pipe(
       map((evt) => ({

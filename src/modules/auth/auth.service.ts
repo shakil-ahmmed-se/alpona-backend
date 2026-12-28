@@ -70,7 +70,8 @@ export class AuthService {
 
   private get frontendOrigin(): string {
     const raw =
-      process.env.FRONTEND_ORIGIN || 'http://localhost:3001,http://localhost:3000';
+      process.env.FRONTEND_ORIGIN ||
+      'http://localhost:3001,http://localhost:3000';
     return (
       raw
         .split(',')
@@ -93,7 +94,8 @@ export class AuthService {
 
   private get facebookGraphVersion(): string {
     return (
-      process.env.FACEBOOK_GRAPH_VERSION?.trim() || DEFAULT_FACEBOOK_GRAPH_VERSION
+      process.env.FACEBOOK_GRAPH_VERSION?.trim() ||
+      DEFAULT_FACEBOOK_GRAPH_VERSION
     );
   }
 
@@ -178,14 +180,23 @@ export class AuthService {
     );
     const user = row ? mapUser(row) : undefined;
 
-    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
+    if (
+      !user ||
+      !user.passwordHash ||
+      !verifyPassword(password, user.passwordHash)
+    ) {
       throw new UnauthorizedException('Invalid credentials');
     }
 
     return this.issueToken(user);
   }
 
-  async register(name: string, email: string, password: string, phone?: string) {
+  async register(
+    name: string,
+    email: string,
+    password: string,
+    phone?: string,
+  ) {
     if (!email || !password) {
       throw new BadRequestException('Email and password are required');
     }
@@ -212,7 +223,15 @@ export class AuthService {
       await client.query(
         `INSERT INTO users (id, name, email, phone, password_hash, role, outlet_ids, is_active, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, TRUE, $7)`,
-        [user.id, user.name, user.email, user.phone || null, user.passwordHash, user.role, now],
+        [
+          user.id,
+          user.name,
+          user.email,
+          user.phone || null,
+          user.passwordHash,
+          user.role,
+          now,
+        ],
       );
       await this.ensureCustomerForUser(client, user, phone || '');
     });
@@ -347,7 +366,9 @@ export class AuthService {
     const redirectUri = this.googleRedirectUri;
     const now = Date.now();
 
-    await this.db.query('DELETE FROM oauth_states WHERE expires_at < $1', [now]);
+    await this.db.query('DELETE FROM oauth_states WHERE expires_at < $1', [
+      now,
+    ]);
     await this.db.query(
       `INSERT INTO oauth_states (state, code_verifier, nonce, redirect_uri, expires_at)
        VALUES ($1, $2, $3, $4, $5)`,
@@ -373,8 +394,7 @@ export class AuthService {
     state?: string;
     error?: string;
   }): Promise<string> {
-    const failed = (error: string) =>
-      this.buildFrontendAuthRedirect({ error });
+    const failed = (error: string) => this.buildFrontendAuthRedirect({ error });
 
     if (input.error) {
       if (input.state) {
@@ -424,10 +444,7 @@ export class AuthService {
       if (message.includes('Staff accounts')) {
         return failed('staff_not_allowed');
       }
-      if (
-        message.includes('not verified') ||
-        message.includes('no email')
-      ) {
+      if (message.includes('not verified') || message.includes('no email')) {
         return failed('email_not_verified');
       }
       return failed('google_auth_failed');
@@ -502,7 +519,9 @@ export class AuthService {
     const redirectUri = this.facebookRedirectUri;
     const now = Date.now();
 
-    await this.db.query('DELETE FROM oauth_states WHERE expires_at < $1', [now]);
+    await this.db.query('DELETE FROM oauth_states WHERE expires_at < $1', [
+      now,
+    ]);
     await this.db.query(
       `INSERT INTO oauth_states (state, code_verifier, nonce, redirect_uri, expires_at)
        VALUES ($1, $2, NULL, $3, $4)`,

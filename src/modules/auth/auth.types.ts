@@ -128,7 +128,10 @@ export interface AuthContext {
   phone?: string;
 }
 
-export function hasPermission(auth: AuthContext, permission: Permission): boolean {
+export function hasPermission(
+  auth: AuthContext,
+  permission: Permission,
+): boolean {
   const allowed = ROLE_PERMISSIONS[auth.role] ?? [];
   return allowed.includes(permission);
 }

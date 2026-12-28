@@ -20,9 +20,7 @@ export function getPostgresConfig(): PoolConfig {
     password: process.env.PGPASSWORD || 'postgres',
     database: process.env.PGDATABASE || 'alpona_db',
     ssl:
-      process.env.PGSSL === 'true'
-        ? { rejectUnauthorized: false }
-        : undefined,
+      process.env.PGSSL === 'true' ? { rejectUnauthorized: false } : undefined,
   };
 }
 

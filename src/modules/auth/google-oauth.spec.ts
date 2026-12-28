@@ -15,14 +15,21 @@ import {
 } from './google-oauth';
 
 function makeJwk(publicKey: KeyObject, kid = 'test-kid'): GoogleJwk {
-  const exported = publicKey.export({ format: 'jwk' }) as Record<string, unknown>;
+  const exported = publicKey.export({ format: 'jwk' }) as Record<
+    string,
+    unknown
+  >;
   return { ...exported, kid, alg: 'RS256', use: 'sig' };
 }
 
 function signIdToken(
   privateKey: KeyObject,
   claims: Record<string, unknown>,
-  header: Record<string, unknown> = { alg: 'RS256', typ: 'JWT', kid: 'test-kid' },
+  header: Record<string, unknown> = {
+    alg: 'RS256',
+    typ: 'JWT',
+    kid: 'test-kid',
+  },
 ): string {
   const encode = (value: unknown) =>
     Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -56,9 +63,7 @@ describe('Google OAuth helpers', () => {
     const secrets = generateGoogleOAuthSecrets();
     expect(secrets.state.length).toBeGreaterThan(30);
     expect(
-      createHash('sha256')
-        .update(secrets.codeVerifier)
-        .digest('base64url'),
+      createHash('sha256').update(secrets.codeVerifier).digest('base64url'),
     ).toBe(secrets.codeChallenge);
 
     const url = new URL(
@@ -217,7 +222,10 @@ describe('Google OAuth helpers', () => {
   it('surfaces Google token exchange failures', async () => {
     const fakeFetch = (async () =>
       new Response(
-        JSON.stringify({ error: 'invalid_grant', error_description: 'Bad code' }),
+        JSON.stringify({
+          error: 'invalid_grant',
+          error_description: 'Bad code',
+        }),
         { status: 400 },
       )) as typeof fetch;
 

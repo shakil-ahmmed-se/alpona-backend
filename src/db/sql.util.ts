@@ -35,7 +35,9 @@ export async function updateReturning<T extends QueryResultRow = any>(
 ): Promise<T | undefined> {
   if (entries.length === 0) return undefined;
   const sets = entries
-    .map(([col, , cast], i) => (cast ? `${col} = $${i + 1}::${cast}` : `${col} = $${i + 1}`))
+    .map(([col, , cast], i) =>
+      cast ? `${col} = $${i + 1}::${cast}` : `${col} = $${i + 1}`,
+    )
     .join(', ');
   const res = await db.query<T>(
     `UPDATE ${table} SET ${sets} WHERE ${idColumn} = $${entries.length + 1} RETURNING *`,

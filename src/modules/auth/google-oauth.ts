@@ -8,7 +8,8 @@ import {
 export const GOOGLE_AUTHORIZE_ENDPOINT =
   'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
-export const GOOGLE_JWKS_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/certs';
+export const GOOGLE_JWKS_ENDPOINT =
+  'https://www.googleapis.com/oauth2/v3/certs';
 
 const ALLOWED_ISSUERS = new Set([
   'accounts.google.com',
@@ -126,11 +127,17 @@ export function validateGoogleIdTokenClaims(
 
   const nowMs = options.nowMs ?? Date.now();
   const expSeconds = Number(claims.exp);
-  if (!Number.isFinite(expSeconds) || expSeconds * 1000 + CLOCK_SKEW_SECONDS * 1000 < nowMs) {
+  if (
+    !Number.isFinite(expSeconds) ||
+    expSeconds * 1000 + CLOCK_SKEW_SECONDS * 1000 < nowMs
+  ) {
     throw new Error('Google idToken has expired');
   }
   const iatSeconds = Number(claims.iat);
-  if (Number.isFinite(iatSeconds) && iatSeconds * 1000 - CLOCK_SKEW_SECONDS * 1000 > nowMs) {
+  if (
+    Number.isFinite(iatSeconds) &&
+    iatSeconds * 1000 - CLOCK_SKEW_SECONDS * 1000 > nowMs
+  ) {
     throw new Error('Google idToken was issued in the future');
   }
 
@@ -172,8 +179,12 @@ async function fetchGoogleJwks(
 
   const body = (await res.json()) as { keys?: GoogleJwk[] };
   const keys = Array.isArray(body.keys) ? body.keys : [];
-  const maxAgeMatch = /max-age=(\d+)/i.exec(res.headers?.get?.('cache-control') ?? '');
-  const maxAgeSeconds = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
+  const maxAgeMatch = /max-age=(\d+)/i.exec(
+    res.headers?.get?.('cache-control') ?? '',
+  );
+  const maxAgeSeconds = maxAgeMatch
+    ? Math.max(60, Number(maxAgeMatch[1]))
+    : 3600;
   jwksCache = { keys, expiresAt: now + maxAgeSeconds * 1000 };
   return keys;
 }
@@ -216,9 +227,7 @@ export async function verifyGoogleIdToken(
       keys = await fetchGoogleJwks(fetchImpl, true);
     }
   }
-  const jwk = header.kid
-    ? keys.find((k) => k.kid === header.kid)
-    : keys[0];
+  const jwk = header.kid ? keys.find((k) => k.kid === header.kid) : keys[0];
   if (!jwk) {
     throw new Error('Unknown Google signing key');
   }
@@ -226,7 +235,7 @@ export async function verifyGoogleIdToken(
   let signatureValid = false;
   try {
     const publicKey = createPublicKey({
-      key: { kty: jwk.kty, n: jwk.n, e: jwk.e } as any,
+      key: { kty: jwk.kty, n: jwk.n, e: jwk.e },
       format: 'jwk',
     });
     signatureValid = cryptoVerify(
@@ -247,7 +256,10 @@ export async function verifyGoogleIdToken(
     email: String(claims.email).trim(),
     name:
       (typeof claims.name === 'string' && claims.name.trim()) ||
-      [claims.given_name, claims.family_name].filter(Boolean).join(' ').trim() ||
+      [claims.given_name, claims.family_name]
+        .filter(Boolean)
+        .join(' ')
+        .trim() ||
       undefined,
     picture: typeof claims.picture === 'string' ? claims.picture : undefined,
   };

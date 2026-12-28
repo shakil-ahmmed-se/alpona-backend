@@ -9,11 +9,17 @@ export function assertNonNegativeInt(value: number, label = 'amount'): number {
   return value;
 }
 
-export function calculatePercentPoisha(amountPoisha: number, percent: number): number {
+export function calculatePercentPoisha(
+  amountPoisha: number,
+  percent: number,
+): number {
   return Math.round((amountPoisha * percent) / 100);
 }
 
-export function calculateVatPoisha(taxablePoisha: number, vatBps = 750): number {
+export function calculateVatPoisha(
+  taxablePoisha: number,
+  vatBps = 750,
+): number {
   // Default 7.5% = 750 basis points
   return Math.round((taxablePoisha * vatBps) / 10_000);
 }

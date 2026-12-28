@@ -18,7 +18,11 @@ function mockFetch(
   const calls: FetchCall[] = [];
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw =
-      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
     const url = new URL(raw);
     calls.push({ url, init });
     return handler(url, init);
@@ -39,7 +43,9 @@ describe('facebook-oauth', () => {
     const b = generateFacebookOAuthState();
     expect(a).not.toBe(b);
     expect(a.length).toBeGreaterThanOrEqual(40);
-    expect(normalizeFacebookGraphVersion(undefined)).toBe(DEFAULT_FACEBOOK_GRAPH_VERSION);
+    expect(normalizeFacebookGraphVersion(undefined)).toBe(
+      DEFAULT_FACEBOOK_GRAPH_VERSION,
+    );
     expect(normalizeFacebookGraphVersion('v20.0')).toBe('v20.0');
     expect(normalizeFacebookGraphVersion('not-a-version')).toBe(
       DEFAULT_FACEBOOK_GRAPH_VERSION,
@@ -79,7 +85,10 @@ describe('facebook-oauth', () => {
   it('computes the HMAC-SHA256 appsecret_proof', () => {
     // Well-known RFC-style HMAC-SHA256 vector (key=key, message=quick brown fox).
     expect(
-      computeAppSecretProof('The quick brown fox jumps over the lazy dog', 'key'),
+      computeAppSecretProof(
+        'The quick brown fox jumps over the lazy dog',
+        'key',
+      ),
     ).toBe('f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8');
   });
 
@@ -95,7 +104,10 @@ describe('facebook-oauth', () => {
         redirectUri: 'http://localhost:4000/api/v1/auth/facebook/callback',
         fetchImpl,
       });
-      expect(result).toEqual({ accessToken: 'fb-user-token', tokenType: 'bearer' });
+      expect(result).toEqual({
+        accessToken: 'fb-user-token',
+        tokenType: 'bearer',
+      });
       expect(calls).toHaveLength(1);
       const sent = calls[0].url;
       expect(`${sent.origin}${sent.pathname}`).toBe(
@@ -130,7 +142,9 @@ describe('facebook-oauth', () => {
           redirectUri: 'http://localhost:4000/api/v1/auth/facebook/callback',
           fetchImpl,
         }),
-      ).rejects.toThrow(/Facebook authorization code exchange failed.*Invalid verification code/);
+      ).rejects.toThrow(
+        /Facebook authorization code exchange failed.*Invalid verification code/,
+      );
     });
 
     it('rejects network failures and responses without an access token', async () => {
@@ -145,7 +159,9 @@ describe('facebook-oauth', () => {
           redirectUri: 'http://localhost/cb',
           fetchImpl: offline.fetchImpl,
         }),
-      ).rejects.toThrow('Unable to reach Facebook to exchange authorization code');
+      ).rejects.toThrow(
+        'Unable to reach Facebook to exchange authorization code',
+      );
 
       const empty = mockFetch(() => jsonResponse({ token_type: 'bearer' }));
       await expect(
@@ -209,7 +225,9 @@ describe('facebook-oauth', () => {
         'https://graph.facebook.com/v23.0/debug_token',
       );
       expect(debugUrl.searchParams.get('input_token')).toBe('fb-user-token');
-      expect(debugUrl.searchParams.get('access_token')).toBe('app-id|app-secret');
+      expect(debugUrl.searchParams.get('access_token')).toBe(
+        'app-id|app-secret',
+      );
 
       const meUrl = calls[1].url;
       expect(`${meUrl.origin}${meUrl.pathname}`).toBe(
@@ -288,7 +306,10 @@ describe('facebook-oauth', () => {
         }),
       ).rejects.toThrow('Facebook account has no email');
 
-      const mismatched = happyGraph({ id: 'fb-user-99', email: 'x@example.com' });
+      const mismatched = happyGraph({
+        id: 'fb-user-99',
+        email: 'x@example.com',
+      });
       await expect(
         verifyFacebookAccessToken({
           accessToken: 't',
@@ -311,7 +332,10 @@ describe('facebook-oauth', () => {
 
     it('surfaces debug_token and /me errors as descriptive failures', async () => {
       const debugError = mockFetch(() =>
-        jsonResponse({ error: { message: 'Invalid OAuth access token.' } }, 400),
+        jsonResponse(
+          { error: { message: 'Invalid OAuth access token.' } },
+          400,
+        ),
       );
       await expect(
         verifyFacebookAccessToken({
@@ -320,7 +344,9 @@ describe('facebook-oauth', () => {
           appSecret: 's',
           fetchImpl: debugError.fetchImpl,
         }),
-      ).rejects.toThrow('Facebook token verification failed: Invalid OAuth access token.');
+      ).rejects.toThrow(
+        'Facebook token verification failed: Invalid OAuth access token.',
+      );
 
       const offline = mockFetch(() => {
         throw new TypeError('offline');
@@ -337,10 +363,18 @@ describe('facebook-oauth', () => {
       const meError = mockFetch((url) => {
         if (url.pathname.endsWith('/debug_token')) {
           return jsonResponse({
-            data: { app_id: 'app-id', is_valid: true, user_id: 'u1', type: 'USER' },
+            data: {
+              app_id: 'app-id',
+              is_valid: true,
+              user_id: 'u1',
+              type: 'USER',
+            },
           });
         }
-        return jsonResponse({ error: { message: 'An active access token must be used.' } }, 400);
+        return jsonResponse(
+          { error: { message: 'An active access token must be used.' } },
+          400,
+        );
       });
       await expect(
         verifyFacebookAccessToken({
@@ -349,7 +383,9 @@ describe('facebook-oauth', () => {
           appSecret: 's',
           fetchImpl: meError.fetchImpl,
         }),
-      ).rejects.toThrow('Facebook profile request failed: An active access token must be used.');
+      ).rejects.toThrow(
+        'Facebook profile request failed: An active access token must be used.',
+      );
     });
 
     it('requires a non-empty access token', async () => {

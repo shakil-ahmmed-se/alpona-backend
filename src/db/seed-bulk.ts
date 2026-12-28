@@ -2,16 +2,76 @@ import 'dotenv/config';
 import { getPgPool } from './postgres.config';
 
 const CATEGORIES = [
-  { id: 'cat-panjabi', slug: 'panjabi', nameEn: 'Panjabi', nameBn: 'পাঞ্জাবি', parentId: null },
-  { id: 'cat-saree', slug: 'saree', nameEn: 'Saree', nameBn: 'শাড়ি', parentId: null },
-  { id: 'cat-kurti', slug: 'kurti', nameEn: 'Kurti', nameBn: 'কুর্তি', parentId: null },
-  { id: 'cat-shirt', slug: 'shirt', nameEn: 'Casual Shirt', nameBn: 'ক্যাজুয়াল শার্ট', parentId: null },
-  { id: 'cat-fatua', slug: 'fatua', nameEn: 'Fatua', nameBn: 'ফতুয়া', parentId: 'cat-panjabi' },
-  { id: 'cat-jamdani', slug: 'jamdani', nameEn: 'Jamdani', nameBn: 'জামদানি', parentId: 'cat-saree' },
-  { id: 'cat-kamiz', slug: 'salwar-kamiz', nameEn: 'Salwar Kamiz', nameBn: 'সালোয়ার কামিজ', parentId: null },
-  { id: 'cat-shawl', slug: 'shawl', nameEn: 'Winter Shawl', nameBn: 'শীতের শাল', parentId: null },
-  { id: 'cat-bag', slug: 'jute-bag', nameEn: 'Jute & Craft Bags', nameBn: 'পাট ও হস্তশিল্প ব্যাগ', parentId: null },
-  { id: 'cat-kids', slug: 'kids-wear', nameEn: 'Kids Wear', nameBn: 'ছোটদের পোশাক', parentId: null },
+  {
+    id: 'cat-panjabi',
+    slug: 'panjabi',
+    nameEn: 'Panjabi',
+    nameBn: 'পাঞ্জাবি',
+    parentId: null,
+  },
+  {
+    id: 'cat-saree',
+    slug: 'saree',
+    nameEn: 'Saree',
+    nameBn: 'শাড়ি',
+    parentId: null,
+  },
+  {
+    id: 'cat-kurti',
+    slug: 'kurti',
+    nameEn: 'Kurti',
+    nameBn: 'কুর্তি',
+    parentId: null,
+  },
+  {
+    id: 'cat-shirt',
+    slug: 'shirt',
+    nameEn: 'Casual Shirt',
+    nameBn: 'ক্যাজুয়াল শার্ট',
+    parentId: null,
+  },
+  {
+    id: 'cat-fatua',
+    slug: 'fatua',
+    nameEn: 'Fatua',
+    nameBn: 'ফতুয়া',
+    parentId: 'cat-panjabi',
+  },
+  {
+    id: 'cat-jamdani',
+    slug: 'jamdani',
+    nameEn: 'Jamdani',
+    nameBn: 'জামদানি',
+    parentId: 'cat-saree',
+  },
+  {
+    id: 'cat-kamiz',
+    slug: 'salwar-kamiz',
+    nameEn: 'Salwar Kamiz',
+    nameBn: 'সালোয়ার কামিজ',
+    parentId: null,
+  },
+  {
+    id: 'cat-shawl',
+    slug: 'shawl',
+    nameEn: 'Winter Shawl',
+    nameBn: 'শীতের শাল',
+    parentId: null,
+  },
+  {
+    id: 'cat-bag',
+    slug: 'jute-bag',
+    nameEn: 'Jute & Craft Bags',
+    nameBn: 'পাট ও হস্তশিল্প ব্যাগ',
+    parentId: null,
+  },
+  {
+    id: 'cat-kids',
+    slug: 'kids-wear',
+    nameEn: 'Kids Wear',
+    nameBn: 'ছোটদের পোশাক',
+    parentId: null,
+  },
 ];
 
 const FABRICS = ['Cotton', 'Muslin', 'Silk', 'Linen', 'Khadi', 'Jamdani'];
@@ -25,7 +85,14 @@ const COLORS = [
 const SIZES = ['S', 'M', 'L', 'XL'];
 const OUTLETS = ['out-dhanmondi', 'out-gulshan', 'out-ctg'];
 const ZONES = ['zone-dhaka', 'zone-suburb', 'zone-outside'];
-const ORDER_STATUSES = ['PENDING_PAYMENT', 'CONFIRMED', 'PACKED', 'DISPATCHED', 'DELIVERED', 'CANCELLED'];
+const ORDER_STATUSES = [
+  'PENDING_PAYMENT',
+  'CONFIRMED',
+  'PACKED',
+  'DISPATCHED',
+  'DELIVERED',
+  'CANCELLED',
+];
 const CHANNELS = ['WEB', 'POS', 'SOCIAL'];
 const PAYMENT_METHODS = ['COD', 'BKASH', 'SSLCOMMERZ'];
 
@@ -42,7 +109,12 @@ async function main() {
   }
 
   const productIds: string[] = [];
-  const variantRows: { id: string; productId: string; sku: string; price: number }[] = [];
+  const variantRows: {
+    id: string;
+    productId: string;
+    sku: string;
+    price: number;
+  }[] = [];
 
   for (let i = 3; i <= 55; i++) {
     const cat = CATEGORIES[i % CATEGORIES.length];
@@ -69,7 +141,11 @@ async function main() {
         salePrice,
         costPrice,
         fabric,
-        JSON.stringify([cat.slug, fabric.toLowerCase(), i % 2 === 0 ? 'festive' : 'everyday']),
+        JSON.stringify([
+          cat.slug,
+          fabric.toLowerCase(),
+          i % 2 === 0 ? 'festive' : 'everyday',
+        ]),
         JSON.stringify([`https://picsum.photos/seed/${slug}/800/1000`]),
       ],
     );
@@ -84,9 +160,24 @@ async function main() {
         `INSERT INTO product_variants (id, product_id, sku, color, color_hex, size, price_poisha, sale_price_poisha, cost_poisha, image_url)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL)
          ON CONFLICT (id) DO NOTHING`,
-        [varId, id, sku, color.name, color.hex, size, basePrice, salePrice, costPrice],
+        [
+          varId,
+          id,
+          sku,
+          color.name,
+          color.hex,
+          size,
+          basePrice,
+          salePrice,
+          costPrice,
+        ],
       );
-      variantRows.push({ id: varId, productId: id, sku, price: salePrice ?? basePrice });
+      variantRows.push({
+        id: varId,
+        productId: id,
+        sku,
+        price: salePrice ?? basePrice,
+      });
 
       for (const outletId of OUTLETS) {
         const invId = `inv-${varId}-${outletId}`;
@@ -107,7 +198,14 @@ async function main() {
       `INSERT INTO customers (id, user_id, name, phone, email, tags, notes, cod_risk_score, is_blocked, total_orders, total_spent_poisha)
        VALUES ($1, NULL, $2, $3, $4, '["regular"]'::jsonb, NULL, $5, FALSE, 1, $6)
        ON CONFLICT (id) DO NOTHING`,
-      [custId, `Customer ${i}`, phone, `customer${i}@example.com`, i % 10, 200000 + i * 1000],
+      [
+        custId,
+        `Customer ${i}`,
+        phone,
+        `customer${i}@example.com`,
+        i % 10,
+        200000 + i * 1000,
+      ],
     );
   }
 
@@ -136,7 +234,11 @@ async function main() {
         custId,
         `Customer ${(i % 54) + 1}`,
         `0171${String(1000000 + (i % 54) + 1).slice(1)}`,
-        JSON.stringify({ addressLine: `House ${i}, Road ${(i % 20) + 1}`, city: 'Dhaka', division: 'Dhaka' }),
+        JSON.stringify({
+          addressLine: `House ${i}, Road ${(i % 20) + 1}`,
+          city: 'Dhaka',
+          division: 'Dhaka',
+        }),
         zoneId,
         outletId,
         channel,
@@ -154,7 +256,15 @@ async function main() {
       `INSERT INTO order_items (id, order_id, product_id, variant_id, sku, product_name_en, color, size, quantity, unit_price_poisha, line_total_poisha)
        VALUES ($1, $2, $3, $4, $5, $6, 'Navy', 'M', 1, $7, $7)
        ON CONFLICT (id) DO NOTHING`,
-      [`oi-${i}`, ordId, variant.productId, variant.id, variant.sku, `Product ${variant.productId}`, variant.price],
+      [
+        `oi-${i}`,
+        ordId,
+        variant.productId,
+        variant.id,
+        variant.sku,
+        `Product ${variant.productId}`,
+        variant.price,
+      ],
     );
   }
 
@@ -164,7 +274,14 @@ async function main() {
       `INSERT INTO reviews (id, product_id, customer_id, customer_name, rating, comment)
        VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (id) DO NOTHING`,
-      [`rev-${i}`, prodId, `cust-${(i % 54) + 1}`, `Reviewer ${i}`, 4 + (i % 2), `Great fabric quality and comfortable fit (#${i}).`],
+      [
+        `rev-${i}`,
+        prodId,
+        `cust-${(i % 54) + 1}`,
+        `Reviewer ${i}`,
+        4 + (i % 2),
+        `Great fabric quality and comfortable fit (#${i}).`,
+      ],
     );
 
     const variant = variantRows[i % variantRows.length];
@@ -183,7 +300,9 @@ async function main() {
     );
   }
 
-  console.log('Bulk seed completed: 10 categories, 55 products, 165+ variants, 55 customers, 55 orders, 55 reviews, 55 stock movements, 55 audit logs.');
+  console.log(
+    'Bulk seed completed: 10 categories, 55 products, 165+ variants, 55 customers, 55 orders, 55 reviews, 55 stock movements, 55 audit logs.',
+  );
   await pool.end();
 }
 

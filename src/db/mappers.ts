@@ -301,7 +301,8 @@ export function mapOrder(r: Row): Order {
     createdByStaffId: r.created_by_staff_id ?? undefined,
     reservationExpiresAt: expiresAt,
     codCollectedPoisha: numOrUndefined(r.cod_collected_poisha),
-    codReconciled: r.cod_reconciled === undefined ? undefined : Boolean(r.cod_reconciled),
+    codReconciled:
+      r.cod_reconciled === undefined ? undefined : Boolean(r.cod_reconciled),
     courierPartner: r.courier_partner ?? undefined,
     courierTrackingId: r.courier_tracking_id ?? undefined,
     createdBy: r.created_by ?? 'system',

@@ -48,7 +48,10 @@ const ALLOWED_PAYMENT_METHODS: PaymentMethod[] = ['BKASH', 'SSLCOMMERZ', 'COD'];
 
 @Controller()
 export class PaymentsController {
-  constructor(private readonly db: DatabaseService, private readonly sslCommerz: SslCommerzService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly sslCommerz: SslCommerzService,
+  ) {}
 
   @RequirePermission('settings:payments:manage')
   @Get('payments/reconciliation')
@@ -59,7 +62,14 @@ export class PaymentsController {
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    const allowed = new Set(['INITIATED', 'PENDING_GATEWAY', 'PAID', 'FAILED', 'CANCELLED', 'EXPIRED']);
+    const allowed = new Set([
+      'INITIATED',
+      'PENDING_GATEWAY',
+      'PAID',
+      'FAILED',
+      'CANCELLED',
+      'EXPIRED',
+    ]);
     const normalized = status?.toUpperCase();
     const limit = Math.max(1, Math.min(200, Number(limitRaw ?? 50) || 50));
     const rows = await this.db.rows(
@@ -74,14 +84,27 @@ export class PaymentsController {
          AND ($4::date IS NULL OR p.updated_at < ($4::date + INTERVAL '1 day'))
        ORDER BY p.updated_at DESC, p.id DESC
        LIMIT $2`,
-      [normalized && allowed.has(normalized) ? normalized : null, limit, from || null, to || null],
+      [
+        normalized && allowed.has(normalized) ? normalized : null,
+        limit,
+        from || null,
+        to || null,
+      ],
     );
     return rows.map((row) => ({
-      id: row.id, orderId: row.order_id, orderNumber: row.order_number,
-      method: row.method, status: row.status, paymentStatus: row.payment_status,
-      orderStatus: row.order_status, amountPoisha: Number(row.amount_poisha),
-      gatewayPaymentId: row.gateway_payment_id, trxId: row.trx_id,
-      failureReason: row.failure_reason, createdAt: row.created_at, updatedAt: row.updated_at,
+      id: row.id,
+      orderId: row.order_id,
+      orderNumber: row.order_number,
+      method: row.method,
+      status: row.status,
+      paymentStatus: row.payment_status,
+      orderStatus: row.order_status,
+      amountPoisha: Number(row.amount_poisha),
+      gatewayPaymentId: row.gateway_payment_id,
+      trxId: row.trx_id,
+      failureReason: row.failure_reason,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
     }));
   }
 
@@ -115,7 +138,9 @@ export class PaymentsController {
     if (!orderRow) throw new NotFoundException('Order not found');
     const order = mapOrder(orderRow);
     if (order.status === 'CANCELLED') {
-      throw new BadRequestException('Cannot initiate payment for a cancelled order');
+      throw new BadRequestException(
+        'Cannot initiate payment for a cancelled order',
+      );
     }
     const attemptRow = await this.db.one(
       `SELECT * FROM payment_attempts
@@ -129,19 +154,43 @@ export class PaymentsController {
     }
     const attempt = mapPaymentAttempt(attemptRow);
     if (attempt.method === 'SSLCOMMERZ') {
-      const orderItems = await this.db.rows<{ product_name_en: string }>('SELECT product_name_en FROM order_items WHERE order_id = $1 ORDER BY id', [order.id]);
+      const orderItems = await this.db.rows<{ product_name_en: string }>(
+        'SELECT product_name_en FROM order_items WHERE order_id = $1 ORDER BY id',
+        [order.id],
+      );
       const address = (order.shippingAddress ?? {}) as Record<string, string>;
       const gateway = await this.sslCommerz.initiate({
-        tranId: attempt.id, amount: order.grandTotalPoisha / 100, currency: 'BDT',
-        productName: orderItems.map((item) => item.product_name_en).join(', ').slice(0, 255) || 'Alpona fashion order',
-        customerName: address.name || 'Alpona Customer', customerPhone: address.phone || '01711111111',
-        customerAddress: address?.streetAddress || 'Bangladesh', customerCity: address?.district || 'Dhaka',
+        tranId: attempt.id,
+        amount: order.grandTotalPoisha / 100,
+        currency: 'BDT',
+        productName:
+          orderItems
+            .map((item) => item.product_name_en)
+            .join(', ')
+            .slice(0, 255) || 'Alpona fashion order',
+        customerName: address.name || 'Alpona Customer',
+        customerPhone: address.phone || '01711111111',
+        customerAddress: address?.streetAddress || 'Bangladesh',
+        customerCity: address?.district || 'Dhaka',
       });
-      await this.db.query(`UPDATE payment_attempts SET status = 'PENDING_GATEWAY', gateway_payment_id = $1, raw_response = $2::jsonb, updated_at = $3 WHERE id = $4`, [gateway.sessionKey || attempt.id, JSON.stringify(gateway), new Date().toISOString(), attempt.id]);
-      return { paymentAttemptId: attempt.id, gatewayPaymentId: gateway.sessionKey || attempt.id, redirectUrl: gateway.gatewayUrl };
+      await this.db.query(
+        `UPDATE payment_attempts SET status = 'PENDING_GATEWAY', gateway_payment_id = $1, raw_response = $2::jsonb, updated_at = $3 WHERE id = $4`,
+        [
+          gateway.sessionKey || attempt.id,
+          JSON.stringify(gateway),
+          new Date().toISOString(),
+          attempt.id,
+        ],
+      );
+      return {
+        paymentAttemptId: attempt.id,
+        gatewayPaymentId: gateway.sessionKey || attempt.id,
+        redirectUrl: gateway.gatewayUrl,
+      };
     }
     const gatewayPaymentId =
-      attempt.gatewayPaymentId ?? `GW-${randomUUID().slice(0, 8).toUpperCase()}`;
+      attempt.gatewayPaymentId ??
+      `GW-${randomUUID().slice(0, 8).toUpperCase()}`;
     await this.db.query(
       `UPDATE payment_attempts
        SET status = 'PENDING_GATEWAY', gateway_payment_id = $1, updated_at = $2
@@ -165,10 +214,13 @@ export class PaymentsController {
         'SELECT * FROM payment_attempts WHERE id = $1 FOR UPDATE',
         [body.paymentAttemptId],
       );
-      if (!attemptRes.rows[0]) throw new NotFoundException('Payment attempt not found');
+      if (!attemptRes.rows[0])
+        throw new NotFoundException('Payment attempt not found');
       const attempt = mapPaymentAttempt(attemptRes.rows[0]);
       if (body.orderId && attempt.orderId !== body.orderId) {
-        throw new BadRequestException('Payment attempt does not belong to this order');
+        throw new BadRequestException(
+          'Payment attempt does not belong to this order',
+        );
       }
 
       const orderRes = await client.query(
@@ -235,11 +287,14 @@ export class PaymentsController {
         };
       }
       if (outcome !== 'success') {
-        throw new BadRequestException(`Unsupported simulated outcome: ${outcome}`);
+        throw new BadRequestException(
+          `Unsupported simulated outcome: ${outcome}`,
+        );
       }
 
       const trxId =
-        (body.trxId ?? '').trim() || `TRX-${randomUUID().slice(0, 12).toUpperCase()}`;
+        (body.trxId ?? '').trim() ||
+        `TRX-${randomUUID().slice(0, 12).toUpperCase()}`;
       const duplicateTrx = await client.query(
         'SELECT id FROM payment_attempts WHERE trx_id = $1 AND id <> $2 LIMIT 1',
         [trxId, attempt.id],
@@ -276,7 +331,10 @@ export class PaymentsController {
           }
           const beforeOnHand = Number(inv.on_hand);
           const afterOnHand = beforeOnHand - item.quantity;
-          const nextReserved = Math.max(0, Number(inv.reserved) - item.quantity);
+          const nextReserved = Math.max(
+            0,
+            Number(inv.reserved) - item.quantity,
+          );
           await client.query(
             `UPDATE inventory
              SET on_hand = $1, reserved = $2, updated_at = $3
@@ -350,7 +408,8 @@ export class PaymentsController {
       }
 
       const gatewayPaymentId =
-        attempt.gatewayPaymentId ?? `GW-${randomUUID().slice(0, 8).toUpperCase()}`;
+        attempt.gatewayPaymentId ??
+        `GW-${randomUUID().slice(0, 8).toUpperCase()}`;
       const attemptUpdate = await client.query(
         `UPDATE payment_attempts
          SET status = 'PAID', trx_id = $1, failure_reason = NULL,
@@ -447,7 +506,10 @@ export class PaymentsController {
             }
             const beforeOnHand = Number(inv.on_hand);
             const afterOnHand = beforeOnHand - item.quantity;
-            const nextReserved = Math.max(0, Number(inv.reserved) - item.quantity);
+            const nextReserved = Math.max(
+              0,
+              Number(inv.reserved) - item.quantity,
+            );
             await client.query(
               `UPDATE inventory
                SET on_hand = $1, reserved = $2, updated_at = $3
@@ -540,25 +602,58 @@ export class PaymentsController {
     const valId = String(body?.val_id || '').trim();
     if (!valId) throw new BadRequestException('val_id is required');
     const validated = await this.sslCommerz.validate(valId);
-    if (validated.status !== 'VALID' && validated.status !== 'VALIDATED') throw new BadRequestException('SSLCommerz transaction is not valid');
+    if (validated.status !== 'VALID' && validated.status !== 'VALIDATED')
+      throw new BadRequestException('SSLCommerz transaction is not valid');
     const attemptId = String(validated.tran_id || '').trim();
-    const row = await this.db.one('SELECT * FROM payment_attempts WHERE id = $1', [attemptId]);
+    const row = await this.db.one(
+      'SELECT * FROM payment_attempts WHERE id = $1',
+      [attemptId],
+    );
     if (!row) throw new NotFoundException('Payment attempt not found');
-    const order = await this.db.one('SELECT * FROM orders WHERE id = $1', [row.order_id]);
+    const order = await this.db.one('SELECT * FROM orders WHERE id = $1', [
+      row.order_id,
+    ]);
     if (!order) throw new NotFoundException('Order not found');
     const amountPoisha = Math.round(Number(validated.amount) * 100);
-    if (amountPoisha !== Number(order.grand_total_poisha) || String(validated.currency || '').toUpperCase() !== 'BDT') throw new BadRequestException('SSLCommerz amount or currency mismatch');
-    await this.db.query('UPDATE payment_attempts SET raw_response = $1::jsonb, updated_at = $2 WHERE id = $3', [JSON.stringify(validated), new Date().toISOString(), attemptId]);
-    return this.verify({ paymentAttemptId: attemptId, orderId: row.order_id, trxId: String(validated.bank_tran_id || validated.val_id), amountPoisha, outcome: 'success' });
+    if (
+      amountPoisha !== Number(order.grand_total_poisha) ||
+      String(validated.currency || '').toUpperCase() !== 'BDT'
+    )
+      throw new BadRequestException('SSLCommerz amount or currency mismatch');
+    await this.db.query(
+      'UPDATE payment_attempts SET raw_response = $1::jsonb, updated_at = $2 WHERE id = $3',
+      [JSON.stringify(validated), new Date().toISOString(), attemptId],
+    );
+    return this.verify({
+      paymentAttemptId: attemptId,
+      orderId: row.order_id,
+      trxId: String(validated.bank_tran_id || validated.val_id),
+      amountPoisha,
+      outcome: 'success',
+    });
   }
 
-  private async sslCommerzRedirect(body: any, outcome: 'success' | 'fail' | 'cancel', response: Response) {
-    const frontend = (process.env.FRONTEND_URL || process.env.FRONTEND_ORIGIN || 'http://localhost:3001').split(',')[0].replace(/\/$/, '');
-    if (outcome !== 'success') return response.redirect(`${frontend}/checkout?payment=${outcome}`);
+  private async sslCommerzRedirect(
+    body: any,
+    outcome: 'success' | 'fail' | 'cancel',
+    response: Response,
+  ) {
+    const frontend = (
+      process.env.FRONTEND_URL ||
+      process.env.FRONTEND_ORIGIN ||
+      'http://localhost:3001'
+    )
+      .split(',')[0]
+      .replace(/\/$/, '');
+    if (outcome !== 'success')
+      return response.redirect(`${frontend}/checkout?payment=${outcome}`);
     const valId = String(body?.val_id || '').trim();
-    if (!valId) return response.redirect(`${frontend}/checkout?payment=pending`);
+    if (!valId)
+      return response.redirect(`${frontend}/checkout?payment=pending`);
     const result = await this.sslcommerzWebhook(body);
-    return response.redirect(`${frontend}/checkout?payment=success&resultToken=${encodeURIComponent(signPaymentResultToken(String(result.orderId || '')))}`);
+    return response.redirect(
+      `${frontend}/checkout?payment=success&resultToken=${encodeURIComponent(signPaymentResultToken(String(result.orderId || '')))}`,
+    );
   }
 
   @Public()
