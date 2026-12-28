@@ -46,6 +46,8 @@ export const PERMISSIONS = [
   'contact:read',
   'contact:update',
   'contact:assign',
+  // Social Inbox connected-account management (admin only; replies use contact:*).
+  'social:manage',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

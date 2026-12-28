@@ -53,6 +53,11 @@ See `.env.example` for the full annotated list. Key variables:
 | `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET`, `FACEBOOK_CALLBACK_URL`, `FACEBOOK_GRAPH_VERSION` | Facebook Login (OAuth authorization-code flow; leave empty to disable) |
 | `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, `SSLCOMMERZ_IS_LIVE` | SSLCommerz hosted checkout (leave empty to disable the real gateway) |
 | `PAYMENTS_SIMULATION_ENABLED` | Enables simulated outcomes in `POST /payments/verify` (must be `false` in production) |
+| `META_APP_ID`, `META_APP_SECRET`, `META_GRAPH_VERSION` | Meta app credentials for Social Inbox replies and webhook signature verification (`META_APP_SECRET` is required to accept signed webhooks in production) |
+| `META_WEBHOOK_VERIFY_TOKEN` | Random token verified on `GET /webhooks/meta` when subscribing the webhook in the Meta dashboard |
+| `META_PAGE_ID`, `META_PAGE_ACCESS_TOKEN`, `META_PAGE_NAME` | Facebook Page used for Page comment replies and Messenger sends |
+| `META_IG_BUSINESS_ACCOUNT_ID`, `META_IG_ACCESS_TOKEN`, `META_IG_USERNAME` | Instagram Professional account (token falls back to the Page token) |
+| `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_DISPLAY_NAME` | Optional WhatsApp Cloud API settings |
 
 Production startup (`validateRuntimeConfiguration`) fails fast when `JWT_SECRET`, `DATABASE_URL`, or `FRONTEND_ORIGIN` is missing, when `PAYMENTS_SIMULATION_ENABLED=true`, or when `SSLCOMMERZ_IS_LIVE=true` without store credentials.
 
@@ -90,6 +95,35 @@ Flow endpoints:
 
 `POST /auth/otp/send { phone }` normalizes the BD number and stores a hashed 6-digit code (`otp_records`). Outside production the response includes `devOtp` for local testing (the SPA displays it with a preview notice); production returns only `{ phone, expiresInSeconds }`. `POST /auth/otp/verify { phone, code }` creates/links a customer user and returns `{ accessToken, user }`.
 
+## Social Inbox (Meta / Facebook / Instagram / WhatsApp)
+
+Module: `src/modules/social-inbox/` (`SocialInboxController`, `MetaWebhookController`, `SocialInboxService`, `MetaGraphService`, `meta-webhook.normalize.ts`, `meta-signature.ts`, `social-inbox.config.ts`).
+
+| Method | Route | Auth / RBAC | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/webhooks/meta` | Public | Meta webhook verification (`hub.mode=subscribe`, `hub.verify_token`, `hub.challenge`); returns `503` until `META_WEBHOOK_VERIFY_TOKEN` is set |
+| `POST` | `/api/v1/webhooks/meta` | Public, `X-Hub-Signature-256` HMAC-SHA256 verified against `META_APP_SECRET` (required in production), `@RateLimit(600, 60s)` | Ingests Facebook Page comments, Messenger messages, Instagram comments/DMs and WhatsApp messages into `social_conversations` + `social_messages`; deduplicated via `social_events` (`external_id`) |
+| `GET` | `/api/v1/social-inbox/status` | `contact:read` | Integration status: per-channel `configured`, `accountName`, `missing` env keys, `webhookMissing` (never secrets) |
+| `GET` | `/api/v1/social-inbox/accounts` | `contact:read` | Non-secret connected account metadata synced from env (`social_accounts`) |
+| `POST` | `/api/v1/social-inbox/accounts/sync` | `social:manage` (admin) | Re-syncs env-configured accounts and marks removed ones `DISCONNECTED` |
+| `GET` | `/api/v1/social-inbox?channel=&status=&assignedTo=&query=` | `contact:read` | Conversation queue with `summary` counts (`total/new/inProgress/resolved/unassigned`) |
+| `POST` | `/api/v1/social-inbox` | `contact:update` | Creates a manual conversation + first inbound message |
+| `GET` | `/api/v1/social-inbox/:id` | `contact:read` | `{ conversation, messages, notes }` |
+| `PATCH` | `/api/v1/social-inbox/:id` | status: `contact:update`; `assignedTo`: `contact:assign` (manager/admin, same-outlet staff only) | Update status (`NEW`/`IN_PROGRESS`/`RESOLVED`) and/or assignment |
+| `POST` | `/api/v1/social-inbox/:id/notes` | `contact:update` | Internal note (`social_conversation_notes`) |
+| `POST` | `/api/v1/social-inbox/:id/reply` | `contact:update` | Manual conversations record the reply as `LOGGED`; webhook conversations send via Graph API (`/comments`, `/replies`, `/messages`) and store `SENT`/`FAILED` with `providerMessageId` or error. Pass `deliveryMode: "LOG_ONLY"` to record a copy-ready reply manually as `LOGGED` (e.g. before Meta is configured). Returns `503` with the missing env keys when a send is attempted on an unconfigured channel, `502` when Meta rejects the send |
+| `GET` | `/api/v1/social-inbox/products?query=&locale=&limit=` | `contact:read` | Social-selling product lookup: variants, per-outlet available stock, price, product URL, and an EN/BN suggested reply |
+
+Realtime: mutations and new inbound webhook messages emit `social:updated` on the existing SSE stream (`/api/v1/events/stream`).
+
+### Enabling Meta credentials later
+
+1. Copy the Social Inbox keys from `.env.example` into `.env` and restart the API. No code changes are required.
+2. In the Meta App dashboard add the webhook callback `https://<backend>/api/v1/webhooks/meta` with `META_WEBHOOK_VERIFY_TOKEN`, subscribe to Page `feed`, `messages`, Instagram `comments`/`messages`, and WhatsApp `messages`.
+3. Open **Back Office → Social inbox** as admin; the connection banner turns from "Not connected" to the connected Page/Instagram/WhatsApp account names. `GET /social-inbox/status` lists any missing keys per channel.
+
+Until then the inbox works in manual mode: staff can log enquiries, reply with copy-ready text, look up live product availability, and create a staff-reviewed social order from the conversation. `social_accounts` never stores access tokens; `social:manage` is admin-only.
+
 ## Payments
 
 | Method | Route | Auth | Description |
@@ -126,8 +160,9 @@ The SPA reads `/orders/payment-result` through the order repository (not a raw f
 - `cms` – banners, pages, FAQ, settings
 - `events` – analytics event ingest
 - `wishlist` – customer wishlist
-- `contact` – public contact/support submission + branch-scoped back-office inbox (list, detail, status, assign, notes)
-- `admin` – staff users, outlets, audit log, reports, settings
+- `contact` — public contact/support submission + branch-scoped back-office inbox (list, detail, status, assign, notes)
+- `social-inbox` — Meta webhook ingestion, unified social conversation queue, notes, assignment, Graph API replies, product lookup + suggested replies
+- `admin` — staff users, outlets, audit log, reports, settings
 
 ## Security & Hardening
 
@@ -144,7 +179,7 @@ npm test                                 # unit tests (Jest)
 npm run test:e2e -- --runInBand          # API e2e suite (resets DB to canonical seed)
 ```
 
-The e2e suite starts the Nest app with the same global prefix + `ValidationPipe`, resets the database to the canonical seed in `beforeAll`, and covers catalog/RBAC, idempotent checkout, OTP/Google/Facebook OAuth (mocked provider HTTP), contact inbox scoping, payment workflows (bKash simulate, SSLCommerz mocked), payment-result token exchange/404 cases, and public tracking validation/rate limiting. Re-run `npx ts-node src/db/seed-bulk.ts` afterward to restore the large demo catalog.
+The e2e suite starts the Nest app with the same global prefix + `ValidationPipe`, resets the database to the canonical seed in `beforeAll`, and covers catalog/RBAC, idempotent checkout, OTP/Google/Facebook OAuth (mocked provider HTTP), contact inbox scoping, payment workflows (bKash simulate, SSLCommerz mocked), payment-result token exchange/404 cases, public tracking validation/rate limiting, and Social Inbox (webhook challenge/signature, idempotent Meta ingestion, mocked Graph API replies, manual conversations, product lookup, RBAC). Re-run `npx ts-node src/db/seed-bulk.ts` afterward to restore the large demo catalog.
 
 ## Seeded Accounts & Credentials
 

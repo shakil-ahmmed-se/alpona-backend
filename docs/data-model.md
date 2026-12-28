@@ -1,4 +1,12 @@
-# Data Model, ER Diagram & PostgreSQL DDL (`Alpona`)
+# Data Model
+
+## Social Inbox tables (Meta / WhatsApp)
+
+- `social_accounts` — non-secret connected account metadata synced from env (`provider`, `platform` = `FACEBOOK_PAGE|INSTAGRAM|WHATSAPP`, `name`, `external_id`, `username`, `status`, `token_source`). Access tokens stay in server env.
+- `social_conversations` — one thread per channel + external thread (`external_thread_id` = post id for comments, customer PSID/IGSID/WA id for DMs), plus manual (`source = MANUAL`) entries. Columns: `account_id`, `external_user_id`, `customer_handle`, `post_url`, `last_message_at`, `last_message_preview`, `last_reply_at`, `assigned_to`, `status` (`NEW|IN_PROGRESS|RESOLVED`).
+- `social_messages` — inbound/outbound thread history (`direction`, `sender_name`, `sender_external_id`, `body`, `attachment_url`, `external_id` unique for inbound dedupe, `provider_message_id`, `status` = `RECEIVED|SENT|LOGGED|FAILED`, `error_message`, `author_id`).
+- `social_conversation_notes` — internal staff notes.
+- `social_events` — webhook delivery log/idempotency guard (`provider`, `event_type`, unique `external_id` = `<eventType>:<commentId|mid|wamid>`, `payload`, `status` = `PROCESSING|PROCESSED|IGNORED|FAILED`, `error`)., ER Diagram & PostgreSQL DDL (`Alpona`)
 
 > **Money Standard**: All monetary columns (`*_poisha`) use `BIGINT` integer poisha (`100 poisha = 1 BDT`). Floating-point arithmetic is banned for currency. Rounding uses **half-up to nearest integer poisha**.
 

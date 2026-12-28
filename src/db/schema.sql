@@ -425,6 +425,102 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS social_conversations (
+  id TEXT PRIMARY KEY,
+  channel TEXT NOT NULL,
+  customer_name TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  message TEXT NOT NULL,
+  post_url TEXT,
+  status TEXT NOT NULL DEFAULT 'NEW',
+  assigned_to TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS social_conversation_notes (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES social_conversations(id) ON DELETE CASCADE,
+  author_id TEXT NOT NULL REFERENCES users(id),
+  note TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_social_conversations_updated ON social_conversations(updated_at DESC);
+
+-- Social Inbox (Meta / WhatsApp) integration. Access tokens stay in server env;
+-- social_accounts only stores non-secret account metadata.
+CREATE TABLE IF NOT EXISTS social_accounts (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL DEFAULT 'META',
+  platform TEXT NOT NULL,
+  name TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  username TEXT,
+  status TEXT NOT NULL DEFAULT 'CONNECTED',
+  token_source TEXT NOT NULL DEFAULT 'ENV',
+  connected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (provider, platform, external_id)
+);
+
+ALTER TABLE social_conversations ADD COLUMN IF NOT EXISTS account_id TEXT REFERENCES social_accounts(id) ON DELETE SET NULL;
+ALTER TABLE social_conversations ADD COLUMN IF NOT EXISTS external_thread_id TEXT;
+ALTER TABLE social_conversations ADD COLUMN IF NOT EXISTS external_user_id TEXT;
+ALTER TABLE social_conversations ADD COLUMN IF NOT EXISTS customer_handle TEXT;
+ALTER TABLE social_conversations ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'MANUAL';
+ALTER TABLE social_conversations ADD COLUMN IF NOT EXISTS last_message_at TIMESTAMPTZ;
+ALTER TABLE social_conversations ADD COLUMN IF NOT EXISTS last_message_preview TEXT;
+ALTER TABLE social_conversations ADD COLUMN IF NOT EXISTS last_reply_at TIMESTAMPTZ;
+
+ALTER TABLE social_conversations DROP CONSTRAINT IF EXISTS social_conversations_status_check;
+ALTER TABLE social_conversations ADD CONSTRAINT social_conversations_status_check
+  CHECK (status IN ('NEW', 'IN_PROGRESS', 'RESOLVED'));
+ALTER TABLE social_conversations DROP CONSTRAINT IF EXISTS social_conversations_source_check;
+ALTER TABLE social_conversations ADD CONSTRAINT social_conversations_source_check
+  CHECK (source IN ('MANUAL', 'META_WEBHOOK'));
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_social_conversations_thread
+  ON social_conversations(channel, external_thread_id)
+  WHERE external_thread_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_social_conversations_status ON social_conversations(status);
+CREATE INDEX IF NOT EXISTS idx_social_conversations_channel ON social_conversations(channel);
+
+CREATE TABLE IF NOT EXISTS social_messages (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES social_conversations(id) ON DELETE CASCADE,
+  direction TEXT NOT NULL CHECK (direction IN ('INBOUND', 'OUTBOUND')),
+  sender_name TEXT,
+  sender_external_id TEXT,
+  body TEXT NOT NULL DEFAULT '',
+  attachment_url TEXT,
+  external_id TEXT,
+  provider_message_id TEXT,
+  status TEXT NOT NULL DEFAULT 'RECEIVED'
+    CHECK (status IN ('RECEIVED', 'SENT', 'LOGGED', 'FAILED')),
+  error_message TEXT,
+  author_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_social_messages_external
+  ON social_messages(external_id) WHERE external_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_social_messages_conversation
+  ON social_messages(conversation_id, created_at);
+
+CREATE TABLE IF NOT EXISTS social_events (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL DEFAULT 'META',
+  event_type TEXT NOT NULL,
+  external_id TEXT,
+  account_id TEXT REFERENCES social_accounts(id) ON DELETE SET NULL,
+  conversation_id TEXT REFERENCES social_conversations(id) ON DELETE SET NULL,
+  payload JSONB,
+  status TEXT NOT NULL DEFAULT 'PROCESSING'
+    CHECK (status IN ('PROCESSING', 'PROCESSED', 'IGNORED', 'FAILED')),
+  error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_social_events_external
+  ON social_events(provider, external_id) WHERE external_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_social_events_created ON social_events(created_at DESC);
 CREATE TABLE IF NOT EXISTS contact_messages (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

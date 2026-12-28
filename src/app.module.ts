@@ -18,6 +18,7 @@ import { InventoryModule } from './modules/inventory/inventory.module';
 import { MarketingModule } from './modules/marketing/marketing.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { SocialInboxModule } from './modules/social-inbox/social-inbox.module';
 import { WishlistModule } from './modules/wishlist/wishlist.module';
 
 @Module({
@@ -35,6 +36,7 @@ import { WishlistModule } from './modules/wishlist/wishlist.module';
     CustomersModule,
     MarketingModule,
     AdminModule,
+    SocialInboxModule,
     WishlistModule,
   ],
   controllers: [AppController],

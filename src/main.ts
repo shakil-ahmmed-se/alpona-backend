@@ -2,7 +2,13 @@ import 'dotenv/config';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
-import { json, urlencoded, raw, static as serveStatic } from 'express';
+import {
+  json,
+  urlencoded,
+  raw,
+  static as serveStatic,
+  type Request,
+} from 'express';
 import { mediaDirectory } from './common/storage/media-storage';
 import { AppModule } from './app.module';
 import { validateRuntimeConfiguration } from './common/utils/env-validation.util';
@@ -33,7 +39,16 @@ async function bootstrap() {
     '/api/v1/admin/media',
     raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '5mb' }),
   );
-  app.use(json({ limit: '10mb' }));
+  app.use(
+    json({
+      limit: '10mb',
+      // Preserve the exact raw JSON body so Meta webhook signatures can be
+      // verified against `X-Hub-Signature-256`.
+      verify: (req: Request & { rawBody?: Buffer }, _res, buf) => {
+        req.rawBody = buf;
+      },
+    }),
+  );
   app.use(urlencoded({ extended: true, limit: '10mb' }));
   app.useGlobalPipes(
     new ValidationPipe({

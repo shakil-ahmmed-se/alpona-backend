@@ -1856,4 +1856,385 @@ describe('Alpona E-Commerce API (e2e)', () => {
     expect(limited?.status).toBe(429);
     expect(String(limited?.body?.message)).toMatch(/Too many requests/);
   });
+
+  describe('Social Inbox (Meta webhooks, replies, RBAC, social selling)', () => {
+    const metaEnvKeys = [
+      'META_APP_SECRET',
+      'META_WEBHOOK_VERIFY_TOKEN',
+      'META_PAGE_ID',
+      'META_PAGE_ACCESS_TOKEN',
+      'META_PAGE_NAME',
+      'META_IG_BUSINESS_ACCOUNT_ID',
+      'META_IG_ACCESS_TOKEN',
+      'META_IG_USERNAME',
+      'WHATSAPP_ACCESS_TOKEN',
+      'WHATSAPP_PHONE_NUMBER_ID',
+      'FACEBOOK_APP_SECRET',
+    ] as const;
+    let savedEnv: Record<string, string | undefined> = {};
+    let adminToken = '';
+    let managerToken = '';
+    let salesToken = '';
+    let customerToken = '';
+
+    let loginSeq = 0;
+    const login = async (emailOrPhone: string, password: string) => {
+      loginSeq += 1;
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', `198.51.100.${loginSeq}`)
+        .send({ emailOrPhone, password })
+        .expect(201);
+      return res.body.accessToken as string;
+    };
+
+    const signedWebhook = (payload: unknown, secret: string) => {
+      const raw = JSON.stringify(payload);
+      const signature = `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`;
+      return request(app.getHttpServer())
+        .post('/api/v1/webhooks/meta')
+        .set('Content-Type', 'application/json')
+        .set('X-Hub-Signature-256', signature)
+        .send(raw);
+    };
+
+    beforeAll(async () => {
+      savedEnv = {};
+      for (const key of metaEnvKeys) {
+        savedEnv[key] = process.env[key];
+        delete process.env[key];
+      }
+      adminToken = await login('admin@alpona.com', 'Admin@1234');
+      managerToken = await login('manager@alpona.com', 'Manager@1234');
+      salesToken = await login('sales@alpona.com', 'Sales@1234');
+      customerToken = await login('rahim@example.com', 'Customer@1234');
+    });
+
+    afterAll(() => {
+      for (const key of metaEnvKeys) {
+        if (savedEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedEnv[key];
+      }
+    });
+
+    it('reports integration status without leaking secrets and enforces RBAC', async () => {
+      process.env.META_APP_SECRET = 'e2e-app-secret';
+      const status = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox/status')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(status.body.metaConfigured).toBe(false);
+      expect(status.body.webhookConfigured).toBe(false);
+      expect(status.body.webhookMissing).toEqual(['META_WEBHOOK_VERIFY_TOKEN']);
+      expect(JSON.stringify(status.body)).not.toContain('e2e-app-secret');
+      expect(
+        status.body.channels.find((c: any) => c.channel === 'MESSENGER').missing,
+      ).toEqual(['META_PAGE_ID', 'META_PAGE_ACCESS_TOKEN']);
+
+      await request(app.getHttpServer())
+        .get('/api/v1/social-inbox')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .post('/api/v1/social-inbox/accounts/sync')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .post('/api/v1/social-inbox/accounts/sync')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .expect(403);
+      const synced = await request(app.getHttpServer())
+        .post('/api/v1/social-inbox/accounts/sync')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(201);
+      expect(Array.isArray(synced.body.accounts)).toBe(true);
+      expect(synced.body.status.mockMode).toBe(false);
+    });
+
+    it('verifies the Meta webhook challenge and rejects bad tokens or signatures', async () => {
+      await request(app.getHttpServer())
+        .get('/api/v1/webhooks/meta')
+        .query({ 'hub.mode': 'subscribe', 'hub.verify_token': 'anything', 'hub.challenge': 'c1' })
+        .expect(503);
+
+      process.env.META_WEBHOOK_VERIFY_TOKEN = 'verify-challenge-token';
+      await request(app.getHttpServer())
+        .get('/api/v1/webhooks/meta')
+        .query({ 'hub.mode': 'subscribe', 'hub.verify_token': 'wrong', 'hub.challenge': 'c1' })
+        .expect(403);
+      await request(app.getHttpServer())
+        .get('/api/v1/webhooks/meta')
+        .query({
+          'hub.mode': 'subscribe',
+          'hub.verify_token': 'verify-challenge-token',
+          'hub.challenge': 'challenge-123',
+        })
+        .expect(200)
+        .expect('challenge-123');
+
+      process.env.META_APP_SECRET = 'e2e-app-secret';
+      const payload = { object: 'page', entry: [] };
+      await request(app.getHttpServer())
+        .post('/api/v1/webhooks/meta')
+        .set('Content-Type', 'application/json')
+        .set('X-Hub-Signature-256', 'sha256=deadbeef')
+        .send(JSON.stringify(payload))
+        .expect(401);
+      await request(app.getHttpServer())
+        .post('/api/v1/webhooks/meta')
+        .set('Content-Type', 'application/json')
+        .send(JSON.stringify(payload))
+        .expect(401);
+    });
+
+    it('ingests Meta comments/DMs idempotently and replies via the Graph API', async () => {
+      process.env.META_APP_SECRET = 'e2e-app-secret';
+      process.env.META_PAGE_ID = 'page-e2e-1';
+      process.env.META_PAGE_ACCESS_TOKEN = 'page-e2e-token';
+      process.env.META_PAGE_NAME = 'Alpona E2E Page';
+      process.env.META_IG_BUSINESS_ACCOUNT_ID = 'ig-e2e-1';
+      process.env.META_IG_USERNAME = 'alpona_e2e';
+      process.env.WHATSAPP_PHONE_NUMBER_ID = 'wa-e2e-1';
+      process.env.WHATSAPP_ACCESS_TOKEN = 'wa-e2e-token';
+
+      const commentId = `e2e-cmt-${randomUUID().slice(0, 8)}`;
+      const fbPayload = {
+        object: 'page',
+        entry: [
+          {
+            id: 'page-e2e-1',
+            time: 1767000000,
+            changes: [
+              {
+                field: 'feed',
+                value: {
+                  item: 'comment',
+                  verb: 'add',
+                  comment_id: commentId,
+                  post_id: 'e2e-post-1',
+                  from: { id: 'fb-user-1', name: 'E2E Customer' },
+                  message: 'Is this panjabi available in XL?',
+                },
+              },
+            ],
+          },
+        ],
+      };
+      const first = await signedWebhook(fbPayload, 'e2e-app-secret').expect(200);
+      expect(first.body).toMatchObject({
+        received: true,
+        receivedEvents: 1,
+        processed: 1,
+        duplicates: 0,
+        failed: 0,
+      });
+      const duplicate = await signedWebhook(fbPayload, 'e2e-app-secret').expect(200);
+      expect(duplicate.body).toMatchObject({ processed: 0, duplicates: 1 });
+
+      const list = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox')
+        .query({ channel: 'FACEBOOK_COMMENT', query: 'E2E Customer' })
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(list.body.items).toHaveLength(1);
+      const conversation = list.body.items[0];
+      expect(conversation).toMatchObject({
+        channel: 'FACEBOOK_COMMENT',
+        source: 'META_WEBHOOK',
+        customerName: 'E2E Customer',
+        accountName: 'Alpona E2E Page',
+        status: 'NEW',
+      });
+
+      const detail = await request(app.getHttpServer())
+        .get(`/api/v1/social-inbox/${conversation.id}`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(detail.body.messages).toHaveLength(1);
+      expect(detail.body.messages[0]).toMatchObject({
+        direction: 'INBOUND',
+        externalId: commentId,
+        body: 'Is this panjabi available in XL?',
+      });
+
+      // Reply through Graph API using a mocked fetch.
+      const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ id: 'meta-reply-100' }),
+      } as unknown as Response);
+      try {
+        const replied = await request(app.getHttpServer())
+          .post(`/api/v1/social-inbox/${conversation.id}/reply`)
+          .set('Authorization', `Bearer ${salesToken}`)
+          .send({ message: 'Yes! XL is in stock at Dhanmondi.' })
+          .expect(201);
+        expect(replied.body.delivery).toBe('meta');
+        expect(replied.body.message).toMatchObject({
+          direction: 'OUTBOUND',
+          status: 'SENT',
+          providerMessageId: 'meta-reply-100',
+          authorName: 'Sales Associate',
+        });
+        expect(replied.body.conversation.status).toBe('IN_PROGRESS');
+
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+        expect(url).toBe(
+          `https://graph.facebook.com/v23.0/${encodeURIComponent(commentId)}/comments`,
+        );
+        const sent = JSON.parse(String(init.body));
+        expect(sent).toMatchObject({
+          message: 'Yes! XL is in stock at Dhanmondi.',
+          access_token: 'page-e2e-token',
+        });
+        expect(sent.appsecret_proof).toMatch(/^[0-9a-f]{64}$/);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+
+      // Messenger ingestion creates a separate thread and can be assigned.
+      const messengerPayload = {
+        object: 'page',
+        entry: [
+          {
+            id: 'page-e2e-1',
+            time: 1767000500000,
+            messaging: [
+              {
+                sender: { id: 'psid-e2e-9', name: 'Messenger Buyer' },
+                recipient: { id: 'page-e2e-1' },
+                timestamp: 1767000500000,
+                message: { mid: `e2e-mid-${randomUUID().slice(0, 8)}`, text: 'Need delivery to Khulna' },
+              },
+            ],
+          },
+        ],
+      };
+      await signedWebhook(messengerPayload, 'e2e-app-secret').expect(200);
+      const messengerList = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox')
+        .query({ channel: 'MESSENGER', query: 'Messenger Buyer' })
+        .set('Authorization', `Bearer ${managerToken}`)
+        .expect(200);
+      expect(messengerList.body.items).toHaveLength(1);
+      const messengerConversation = messengerList.body.items[0];
+
+      // Sales cannot assign; manager can assign and resolve.
+      await request(app.getHttpServer())
+        .patch(`/api/v1/social-inbox/${messengerConversation.id}`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ assignedTo: 'usr-manager' })
+        .expect(403);
+      const assigned = await request(app.getHttpServer())
+        .patch(`/api/v1/social-inbox/${messengerConversation.id}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ assignedTo: 'usr-manager', status: 'IN_PROGRESS' })
+        .expect(200);
+      expect(assigned.body).toMatchObject({
+        status: 'IN_PROGRESS',
+        assignedTo: 'usr-manager',
+      });
+      expect(assigned.body.assignedToName).toBeTruthy();
+
+      // Webhook reply with missing Meta configuration fails gracefully.
+      delete process.env.META_PAGE_ACCESS_TOKEN;
+      const notConfigured = await request(app.getHttpServer())
+        .post(`/api/v1/social-inbox/${messengerConversation.id}/reply`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ message: 'Will this send?' })
+        .expect(503);
+      expect(String(notConfigured.body.message)).toContain('META_PAGE_ACCESS_TOKEN');
+
+      // ...but staff can still record the reply as manually delivered.
+      const loggedOnly = await request(app.getHttpServer())
+        .post(`/api/v1/social-inbox/${messengerConversation.id}/reply`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ message: 'Will this send?', deliveryMode: 'LOG_ONLY' })
+        .expect(201);
+      expect(loggedOnly.body.delivery).toBe('manual');
+      expect(loggedOnly.body.message.status).toBe('LOGGED');
+      process.env.META_PAGE_ACCESS_TOKEN = 'page-e2e-token';
+    });
+
+    it('supports manual conversations, notes, product lookup and suggested replies', async () => {
+      const created = await request(app.getHttpServer())
+        .post('/api/v1/social-inbox')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({
+          channel: 'INSTAGRAM_DM',
+          customerName: 'Manual Lead',
+          subject: 'Wedding saree enquiry',
+          message: 'Do you have a red silk saree for a wedding?',
+        })
+        .expect(201);
+      expect(created.body).toMatchObject({ source: 'MANUAL', status: 'NEW' });
+      const id = created.body.id;
+
+      const manualReply = await request(app.getHttpServer())
+        .post(`/api/v1/social-inbox/${id}/reply`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ message: 'We will share photos shortly.' })
+        .expect(201);
+      expect(manualReply.body.delivery).toBe('manual');
+      expect(manualReply.body.message.status).toBe('LOGGED');
+
+      const note = await request(app.getHttpServer())
+        .post(`/api/v1/social-inbox/${id}/notes`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ note: 'Customer prefers crimson red.' })
+        .expect(201);
+      expect(note.body.note).toBe('Customer prefers crimson red.');
+
+      const detail = await request(app.getHttpServer())
+        .get(`/api/v1/social-inbox/${id}`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(detail.body.messages.map((m: any) => m.direction)).toEqual(['INBOUND', 'OUTBOUND']);
+      expect(detail.body.notes).toHaveLength(1);
+
+      const products = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox/products')
+        .query({ query: 'panjabi', limit: 3 })
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(products.body.length).toBeGreaterThan(0);
+      expect(products.body[0]).toEqual(
+        expect.objectContaining({
+          id: expect.any(String),
+          nameEn: expect.any(String),
+          pricePoisha: expect.any(Number),
+          totalAvailable: expect.any(Number),
+          productUrl: expect.stringMatching(/\/products\//),
+          suggestedReply: expect.stringContaining('http'),
+          variants: expect.any(Array),
+        }),
+      );
+
+      const bn = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox/products')
+        .query({ query: 'panjabi', limit: 1, locale: 'bn' })
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(bn.body[0].suggestedReply).toMatch(/[ঀ-৿]/);
+
+      await request(app.getHttpServer())
+        .get('/api/v1/social-inbox/products')
+        .query({ query: 'a' })
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(400);
+      await request(app.getHttpServer())
+        .get('/api/v1/social-inbox/products')
+        .query({ query: 'panjabi' })
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/social-inbox/${id}`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({})
+        .expect(400);
+    });
+  });
 });

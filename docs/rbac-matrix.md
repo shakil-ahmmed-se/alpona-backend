@@ -53,12 +53,21 @@
 | `audit:read` | Inspect immutable audit log | — | — | — | Yes |
 | `coupons:write` | Create/pause/delete coupons (marketing extension) | — | — | Yes | Yes |
 | `reviews:moderate` | Reply to and delete product reviews (marketing extension) | — | — | Yes | Yes |
+| `contact:read` | View contact inbox and Social Inbox conversations/status/product lookup | — | Yes | Yes | Yes |
+| `contact:update` | Reply (Social Inbox reply/manual log) and add internal notes; update contact status | — | Yes | Yes | Yes |
+| `contact:assign` | Assign conversations/messages to staff in the same outlet scope | — | — | Yes | Yes |
+| `social:manage` | Sync Social Inbox connected accounts from server env (`POST /social-inbox/accounts/sync`) | — | — | — | Yes |
 
 > **Single source of truth**: the backend (`e-commerce-backend/src/modules/auth/auth.types.ts`)
 > and the frontend (`e-commerce-update/src/features/auth-rbac/permissions.ts`) declare the
-> same 33 matrix keys plus the two marketing extensions above. Role grants and numeric
-> limits (`ROLE_LIMITS`) match on both sides; keep all three files (backend, frontend, doc)
-> in sync when adding a key.
+> same 33 matrix keys plus the marketing, contact and social extensions above. Role grants
+> and numeric limits (`ROLE_LIMITS`) match on both sides; keep all three files (backend,
+> frontend, doc) in sync when adding a key.
+>
+> Social Inbox role intent: **Sales** replies, resolves, logs conversations, looks up stock
+> and drafts social orders; **Manager** additionally assigns/escalates; **Admin** additionally
+> manages connected accounts. All social order creation goes through the existing
+> staff-reviewed `order:create:social` quick-order flow.
 
 ---
 

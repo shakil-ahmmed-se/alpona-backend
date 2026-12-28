@@ -4,7 +4,11 @@ import { DatabaseService } from '../../db/database.service';
 
 export interface RealtimeEvent {
   type:
-    'contact:created' | 'order:created' | 'order:updated' | 'inventory:updated';
+    | 'contact:created'
+    | 'order:created'
+    | 'order:updated'
+    | 'inventory:updated'
+    | 'social:updated';
   payload?: Record<string, unknown>;
   timestamp: string;
 }

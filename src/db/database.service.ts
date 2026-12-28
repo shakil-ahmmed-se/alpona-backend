@@ -30,6 +30,11 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
 const SETTINGS_KEY = 'global';
 
 const ALL_TABLES = [
+  'social_events',
+  'social_messages',
+  'social_conversation_notes',
+  'social_conversations',
+  'social_accounts',
   'idempotency_keys',
   'oauth_login_codes',
   'oauth_states',
