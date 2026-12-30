@@ -1,6 +1,8 @@
 # Alpona E-Commerce API (NestJS + PostgreSQL)
 
-Backend for the Alpona hyper-local fashion commerce platform: multi-outlet catalog & inventory, cart/checkout, payments (bKash simulation + SSLCommerz hosted checkout), order lifecycle & public tracking, customer accounts with phone OTP and Google/Facebook OAuth, branch-scoped contact inbox, CMS/marketing/events, and a role-scoped back-office (RBAC, audit log, reports).
+Backend for the Alpona hyper-local fashion commerce platform: multi-outlet catalog & inventory, cart/checkout, payments (bKash simulation + SSLCommerz hosted checkout), order lifecycle & public tracking, customer accounts with phone OTP and Google/Facebook OAuth, branch-scoped contact inbox, CMS/marketing/events, email notifications, customer reviews & seller replies, return/exchange requests, newsletter subscribers, a loyalty points ledger, and a role-scoped back-office (RBAC, audit log, reports).
+
+The database schema in `src/db/schema.sql` is idempotent and re-applied on every boot (`DatabaseService.onModuleInit`), so additive `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` migrations for new features apply automatically on restart.
 
 All routes are served under the global prefix `/api/v1` (default port **4000** in `.env.example`).
 
@@ -58,6 +60,7 @@ See `.env.example` for the full annotated list. Key variables:
 | `META_PAGE_ID`, `META_PAGE_ACCESS_TOKEN`, `META_PAGE_NAME` | Facebook Page used for Page comment replies and Messenger sends |
 | `META_IG_BUSINESS_ACCOUNT_ID`, `META_IG_ACCESS_TOKEN`, `META_IG_USERNAME` | Instagram Professional account (token falls back to the Page token) |
 | `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_DISPLAY_NAME` | Optional WhatsApp Cloud API settings |
+| `MAIL_PROVIDER`, `RESEND_API_KEY`, `MAIL_FROM`, `MAIL_LOG_ONLY`, `STORE_NAME` | Email notifications (email only; no SMS). Modes: `disabled` (default, sends are no-ops), `log` (`MAIL_PROVIDER=log` or `MAIL_LOG_ONLY=true`, formats and logs without sending), `resend` (`MAIL_PROVIDER=resend` or `RESEND_API_KEY` + `MAIL_FROM`, sends via Resend HTTPS API). Read at call time; secrets never stored or returned |
 
 Production startup (`validateRuntimeConfiguration`) fails fast when `JWT_SECRET`, `DATABASE_URL`, or `FRONTEND_ORIGIN` is missing, when `PAYMENTS_SIMULATION_ENABLED=true`, or when `SSLCOMMERZ_IS_LIVE=true` without store credentials.
 
@@ -106,12 +109,17 @@ Module: `src/modules/social-inbox/` (`SocialInboxController`, `MetaWebhookContro
 | `GET` | `/api/v1/social-inbox/status` | `contact:read` | Integration status: per-channel `configured`, `accountName`, `missing` env keys, `webhookMissing` (never secrets) |
 | `GET` | `/api/v1/social-inbox/accounts` | `contact:read` | Non-secret connected account metadata synced from env (`social_accounts`) |
 | `POST` | `/api/v1/social-inbox/accounts/sync` | `social:manage` (admin) | Re-syncs env-configured accounts and marks removed ones `DISCONNECTED` |
-| `GET` | `/api/v1/social-inbox?channel=&status=&assignedTo=&query=` | `contact:read` | Conversation queue with `summary` counts (`total/new/inProgress/resolved/unassigned`) |
+| `GET` | `/api/v1/social-inbox?channel=&status=&assignedTo=&query=&awaitingReply=true` | `contact:read` | Conversation queue with `awaitingReply` per item and `summary` counts (`total/new/inProgress/resolved/unassigned/awaitingReply`); `awaitingReply=true` filters to non-resolved conversations whose latest customer activity is newer than the last staff reply |
 | `POST` | `/api/v1/social-inbox` | `contact:update` | Creates a manual conversation + first inbound message |
+| `GET` | `/api/v1/social-inbox/templates` | `contact:read` | Canned reply templates, sorted by title (seeded with Delivery timeline, Payment and COD, Size guidance) |
+| `POST` | `/api/v1/social-inbox/templates` | `contact:update` | Creates a template (`title` 1–80 chars, `body` 1–2000 chars) |
+| `PATCH` | `/api/v1/social-inbox/templates/:id` | `contact:update` | Updates a template's `title` and/or `body` |
+| `DELETE` | `/api/v1/social-inbox/templates/:id` | `contact:update` | Deletes a template |
 | `GET` | `/api/v1/social-inbox/:id` | `contact:read` | `{ conversation, messages, notes }` |
 | `PATCH` | `/api/v1/social-inbox/:id` | status: `contact:update`; `assignedTo`: `contact:assign` (manager/admin, same-outlet staff only) | Update status (`NEW`/`IN_PROGRESS`/`RESOLVED`) and/or assignment |
 | `POST` | `/api/v1/social-inbox/:id/notes` | `contact:update` | Internal note (`social_conversation_notes`) |
 | `POST` | `/api/v1/social-inbox/:id/reply` | `contact:update` | Manual conversations record the reply as `LOGGED`; webhook conversations send via Graph API (`/comments`, `/replies`, `/messages`) and store `SENT`/`FAILED` with `providerMessageId` or error. Pass `deliveryMode: "LOG_ONLY"` to record a copy-ready reply manually as `LOGGED` (e.g. before Meta is configured). Returns `503` with the missing env keys when a send is attempted on an unconfigured channel, `502` when Meta rejects the send |
+| `POST` | `/api/v1/social-inbox/:id/messages/:messageId/retry` | `contact:update` | Retries an outbound `FAILED` message in the conversation through the Graph API; on success updates the same `social_messages` row to `SENT` with the new `providerMessageId`, clears the error and marks the conversation replied. Returns `502` with `{ message, failedMessageId }` when Meta rejects it, `503` with missing env keys when the channel is unconfigured |
 | `GET` | `/api/v1/social-inbox/products?query=&locale=&limit=` | `contact:read` | Social-selling product lookup: variants, per-outlet available stock, price, product URL, and an EN/BN suggested reply |
 
 Realtime: mutations and new inbound webhook messages emit `social:updated` on the existing SSE stream (`/api/v1/events/stream`).
@@ -123,6 +131,51 @@ Realtime: mutations and new inbound webhook messages emit `social:updated` on th
 3. Open **Back Office → Social inbox** as admin; the connection banner turns from "Not connected" to the connected Page/Instagram/WhatsApp account names. `GET /social-inbox/status` lists any missing keys per channel.
 
 Until then the inbox works in manual mode: staff can log enquiries, reply with copy-ready text, look up live product availability, and create a staff-reviewed social order from the conversation. `social_accounts` never stores access tokens; `social:manage` is admin-only.
+
+## Customer Engagement: Reviews, Returns, Newsletter, Loyalty & Email
+
+Module: `src/modules/marketing/` (reviews, returns, newsletter routes on the root controller + `returns/return-transition.util.ts`), `src/modules/customers/` (`GET /loyalty/me`), and `src/modules/notifications/` (`MailService`, `NotificationsService`, `LoyaltyService`, `loyalty.util.ts`, `mail.templates.ts`, `mail.config.ts`).
+
+### Reviews
+
+| Method | Route | Auth / RBAC | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/reviews?productId=...` | Public | Approved reviews only (`isApproved = true`), optionally filtered by `productId` |
+| `GET` | `/api/v1/reviews/admin?status=pending\|approved\|all&productId=...` | `reviews:moderate` (Manager/Admin) | All reviews with `productName`/`productNameBn` joined from the catalog |
+| `POST` | `/api/v1/reviews` | Signed-in customer | Body: `productId`, `rating` (int 1–5), `comment` (2–2000 chars), optional `customerName` (≤80), optional `photoUrls` (≤6 strings, each ≤100,000 chars, e.g. compressed JPEG data URLs). One review per `(product_id, customer_id)` → `409` on duplicate; `verifiedPurchase` derived from the customer's paid/delivered orders; published immediately (`isApproved = true`) |
+| `PATCH` | `/api/v1/reviews/:id/approval` | `reviews:moderate` | Body `{ isApproved }` — hide/show a review on the storefront |
+| `POST` | `/api/v1/reviews/:id/reply` | `reviews:moderate` | Body `{ reply }` (non-empty, ≤1000 chars) — official seller reply shown under the review |
+| `DELETE` | `/api/v1/reviews/:id` | `reviews:moderate` | Deletes a review |
+
+### Returns & Exchanges
+
+| Method | Route | Auth / RBAC | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/returns` | Signed-in customer | Body: `orderId`, `reason` (3–1000 chars), optional `requestType` (`RETURN` default or `EXCHANGE`). Order must belong to the caller and be `DELIVERED`; an active request for the same order → `409` |
+| `GET` | `/api/v1/returns` | Signed-in user | Customers see their own requests; staff see requests for orders in their outlet scope (admin sees all). Rows include `orderNumber` and `customerName` |
+| `PATCH` | `/api/v1/returns/:id/status` | `order:update:status` (+ outlet access check) | Body `{ status, adminNotes? }`. Transitions are validated by `isReturnTransitionAllowed` (see statuses below); updates `adminNotes` when provided, writes a `RETURN_STATUS_UPDATE` audit log, and emails the customer the new status |
+
+Statuses: `REQUESTED → UNDER_REVIEW → APPROVED → PICKUP_SCHEDULED → RECEIVED → REFUND_PENDING → REFUNDED`, or for exchanges `APPROVED → EXCHANGE_PENDING → EXCHANGED`; `REJECTED` and `CANCELLED` are terminal. `RETURN` requests cannot move to exchange-only states and vice versa.
+
+### Newsletter
+
+| Method | Route | Auth / RBAC | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/newsletter` | Public (`@RateLimit`) | Body `{ email }` (valid email, ≤254 chars), normalized lowercase. Response `{ id, email, createdAt, alreadySubscribed }`; `alreadySubscribed:false` on fresh insert (sends a welcome email when mail is configured), `true` for an existing/raced email |
+| `GET` | `/api/v1/newsletter/admin` | `coupons:write` (Manager/Admin) | Lists subscribers |
+| `DELETE` | `/api/v1/newsletter/admin/:id` | `coupons:write` | Removes a subscriber |
+
+### Loyalty
+
+- `LoyaltyService.awardForPaidOrder` credits points on paid orders (payment verify, COD collection/reconciliation) idempotently per order via `ON CONFLICT (order_id, reason) WHERE order_id IS NOT NULL DO NOTHING` and a unique partial index on `loyalty_ledger(order_id, reason)`.
+- Points earned = `floor(grandTotalPoisha / 10000)` (1 point per ৳100). A full refund writes a negative `ORDER_REFUNDED` ledger entry once.
+- `GET /api/v1/loyalty/me` (signed-in customer) returns `{ points, entries: [{ id, customerId, points, reason, orderId?, createdAt }] }`, scoped via `customers.user_id`; reasons are `ORDER_PAID` / `ORDER_REFUNDED`.
+
+### Email notifications
+
+- Dependency-free, env-driven `MailService`: `resend` mode posts to Resend's HTTPS API via `fetch`; `log` mode formats and logs; `disabled` (default) is a no-op. Sends never throw and never block checkout/payment/return flows.
+- Automated emails: account welcome, order confirmation, payment received, order status changed, return status changed, newsletter welcome.
+- `GET /api/v1/notifications/email/status` (Admin, `settings:payments:manage`) returns `{ enabled, mode, provider, from }` (never secrets). `POST /api/v1/notifications/email/test` (Admin) sends a test email to `{ to }`.
 
 ## Payments
 
@@ -154,9 +207,10 @@ The SPA reads `/orders/payment-result` through the order repository (not a raw f
 - `orders` – checkout, order list/detail, staff quick order, status transitions, courier dispatch, COD collection/reconciliation, refunds, invoices, shipments, public tracking
 - `payments` – initiate/verify/retry, reconciliation, gateways, webhooks
 - `auth` – register/login/me/logout, OTP, Google, Facebook
-- `customers` – profile, addresses, admin customer list, block/unblock
+- `customers` – profile, addresses, admin customer list, block/unblock, `GET /loyalty/me` points balance + ledger
 - `inventory` – stock adjustments, transfer state machine, ledger
-- `marketing` – coupons, campaigns
+- `marketing` – coupons, campaigns, customer reviews (create/moderation/reply), returns & exchanges workflow, newsletter subscribers
+- `notifications` – env-driven email (Resend/log/disabled), transactional email templates, loyalty ledger accrual and reversal
 - `cms` – banners, pages, FAQ, settings
 - `events` – analytics event ingest
 - `wishlist` – customer wishlist
@@ -179,7 +233,9 @@ npm test                                 # unit tests (Jest)
 npm run test:e2e -- --runInBand          # API e2e suite (resets DB to canonical seed)
 ```
 
-The e2e suite starts the Nest app with the same global prefix + `ValidationPipe`, resets the database to the canonical seed in `beforeAll`, and covers catalog/RBAC, idempotent checkout, OTP/Google/Facebook OAuth (mocked provider HTTP), contact inbox scoping, payment workflows (bKash simulate, SSLCommerz mocked), payment-result token exchange/404 cases, public tracking validation/rate limiting, and Social Inbox (webhook challenge/signature, idempotent Meta ingestion, mocked Graph API replies, manual conversations, product lookup, RBAC). Re-run `npx ts-node src/db/seed-bulk.ts` afterward to restore the large demo catalog.
+Unit tests (`npm test`, 11 suites / 57 tests) cover the new helpers as well as existing logic: mail configuration/modes and mocked-fetch Resend delivery (`mail.config.spec.ts`), loyalty points math and idempotent/award/reversal behavior (`loyalty.util.spec.ts`), and the return/exchange transition map (`return-transition.util.spec.ts`).
+
+The e2e suite starts the Nest app with the same global prefix + `ValidationPipe`, resets the database to the canonical seed in `beforeAll`, and covers catalog/RBAC, idempotent checkout, OTP/Google/Facebook OAuth (mocked provider HTTP), contact inbox scoping, payment workflows (bKash simulate, SSLCommerz mocked), payment-result token exchange/404 cases, public tracking validation/rate limiting, and Social Inbox (webhook challenge/signature, idempotent Meta ingestion, mocked Graph API replies, manual conversations, product lookup, RBAC). Re-run `npx ts-node src/db/seed-bulk.ts` afterward to restore the large demo catalog. Note: `npm run test:e2e` resets the DB to the canonical seed and wipes Social Inbox conversations/campaign data (and is not part of the routine new-feature verification).
 
 ## Seeded Accounts & Credentials
 

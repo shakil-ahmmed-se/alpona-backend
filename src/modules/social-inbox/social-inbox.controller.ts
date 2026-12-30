@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -11,10 +12,12 @@ import { CurrentUser, RequirePermission } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/auth.types';
 import {
   AddNoteDto,
+  CreateCannedReplyDto,
   CreateConversationDto,
   ListConversationsQueryDto,
   ReplyDto,
   SearchProductsQueryDto,
+  UpdateCannedReplyDto,
   UpdateConversationDto,
 } from './dto/social-inbox.dto';
 import { SocialInboxService } from './social-inbox.service';
@@ -41,7 +44,7 @@ export class SocialInboxController {
     return this.socialInbox.syncAccounts(user);
   }
 
-  // Static route must stay above `:id` so Nest matches it first.
+  // Static routes must stay above `:id` so Nest matches them first.
   @RequirePermission('contact:read')
   @Get('products')
   searchProducts(
@@ -49,6 +52,37 @@ export class SocialInboxController {
     @Query() query: SearchProductsQueryDto,
   ) {
     return this.socialInbox.searchProducts(user, query);
+  }
+
+  @RequirePermission('contact:read')
+  @Get('templates')
+  listTemplates(@CurrentUser() user: AuthContext) {
+    return this.socialInbox.listCannedReplies(user);
+  }
+
+  @RequirePermission('contact:update')
+  @Post('templates')
+  createTemplate(
+    @CurrentUser() user: AuthContext,
+    @Body() dto: CreateCannedReplyDto,
+  ) {
+    return this.socialInbox.createCannedReply(user, dto);
+  }
+
+  @RequirePermission('contact:update')
+  @Patch('templates/:id')
+  updateTemplate(
+    @CurrentUser() user: AuthContext,
+    @Param('id') id: string,
+    @Body() dto: UpdateCannedReplyDto,
+  ) {
+    return this.socialInbox.updateCannedReply(user, id, dto);
+  }
+
+  @RequirePermission('contact:update')
+  @Delete('templates/:id')
+  deleteTemplate(@CurrentUser() user: AuthContext, @Param('id') id: string) {
+    return this.socialInbox.deleteCannedReply(user, id);
   }
 
   @RequirePermission('contact:read')
@@ -103,5 +137,15 @@ export class SocialInboxController {
     @Body() dto: ReplyDto,
   ) {
     return this.socialInbox.reply(user, id, dto);
+  }
+
+  @RequirePermission('contact:update')
+  @Post(':id/messages/:messageId/retry')
+  retryMessage(
+    @CurrentUser() user: AuthContext,
+    @Param('id') id: string,
+    @Param('messageId') messageId: string,
+  ) {
+    return this.socialInbox.retryMessage(user, id, messageId);
   }
 }

@@ -28,10 +28,12 @@ import {
 } from './social-inbox.config';
 import type {
   AddNoteDto,
+  CreateCannedReplyDto,
   CreateConversationDto,
   ListConversationsQueryDto,
   ReplyDto,
   SearchProductsQueryDto,
+  UpdateCannedReplyDto,
   UpdateConversationDto,
 } from './dto/social-inbox.dto';
 
@@ -79,7 +81,17 @@ function mapAccount(row: Row) {
   };
 }
 
+function isAwaitingReply(row: Row): boolean {
+  if (row.status === 'RESOLVED') return false;
+  if (!row.last_reply_at || !row.last_message_at) return true;
+  return new Date(row.last_message_at).getTime() > new Date(row.last_reply_at).getTime();
+}
+
 function mapConversation(row: Row) {
+  const awaitingReply =
+    row.awaiting_reply !== undefined && row.awaiting_reply !== null
+      ? Boolean(row.awaiting_reply)
+      : isAwaitingReply(row);
   return {
     id: row.id as string,
     channel: row.channel as SocialChannel,
@@ -99,6 +111,19 @@ function mapConversation(row: Row) {
     lastMessageAt: row.last_message_at ? toIso(row.last_message_at) : null,
     lastMessagePreview: (row.last_message_preview as string | null) ?? null,
     lastReplyAt: row.last_reply_at ? toIso(row.last_reply_at) : null,
+    awaitingReply,
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
+  };
+}
+
+function mapCannedReply(row: Row) {
+  return {
+    id: row.id as string,
+    title: row.title as string,
+    body: row.body as string,
+    createdBy: (row.created_by as string | null) ?? null,
+    createdByName: (row.created_by_name as string | null) ?? null,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
@@ -289,7 +314,11 @@ export class SocialInboxService {
   /* --------------------------- conversations -------------------------- */
 
   private conversationSelectSql(): string {
-    return `SELECT c.*, u.name AS assignee_name, a.name AS account_name
+    return `SELECT c.*, u.name AS assignee_name, a.name AS account_name,
+                   (c.status <> 'RESOLVED'
+                     AND (c.last_reply_at IS NULL
+                       OR c.last_message_at IS NULL
+                       OR c.last_message_at > c.last_reply_at)) AS awaiting_reply
               FROM social_conversations c
               LEFT JOIN users u ON u.id = c.assigned_to
               LEFT JOIN social_accounts a ON a.id = c.account_id`;
@@ -314,6 +343,7 @@ export class SocialInboxService {
         ? auth.userId
         : assignedRaw;
     const query = filters.query?.trim() || null;
+    const awaitingOnly = filters.awaitingReply === true;
 
     const rows = await this.db.rows(
       `${this.conversationSelectSql()}
@@ -332,9 +362,16 @@ export class SocialInboxService {
             OR COALESCE(c.last_message_preview, '') ILIKE '%' || $4 || '%'
             OR COALESCE(c.customer_handle, '') ILIKE '%' || $4 || '%'
           )
+          AND (
+            $5::boolean = FALSE
+            OR (c.status <> 'RESOLVED'
+              AND (c.last_reply_at IS NULL
+                OR c.last_message_at IS NULL
+                OR c.last_message_at > c.last_reply_at))
+          )
         ORDER BY COALESCE(c.last_message_at, c.updated_at) DESC, c.created_at DESC
         LIMIT 200`,
-      [channel, status, assignedTo, query],
+      [channel, status, assignedTo, query, awaitingOnly],
     );
 
     const summaryRow = await this.db.one(
@@ -342,7 +379,13 @@ export class SocialInboxService {
               COUNT(*) FILTER (WHERE status = 'NEW')::int AS new_count,
               COUNT(*) FILTER (WHERE status = 'IN_PROGRESS')::int AS in_progress,
               COUNT(*) FILTER (WHERE status = 'RESOLVED')::int AS resolved,
-              COUNT(*) FILTER (WHERE assigned_to IS NULL)::int AS unassigned
+              COUNT(*) FILTER (WHERE assigned_to IS NULL)::int AS unassigned,
+              COUNT(*) FILTER (
+                WHERE status <> 'RESOLVED'
+                  AND (last_reply_at IS NULL
+                    OR last_message_at IS NULL
+                    OR last_message_at > last_reply_at)
+              )::int AS awaiting_reply
          FROM social_conversations`,
     );
 
@@ -356,6 +399,7 @@ export class SocialInboxService {
         inProgress: Number(summaryRow?.in_progress ?? 0),
         resolved: Number(summaryRow?.resolved ?? 0),
         unassigned: Number(summaryRow?.unassigned ?? 0),
+        awaitingReply: Number(summaryRow?.awaiting_reply ?? 0),
       },
     };
   }
@@ -519,6 +563,111 @@ export class SocialInboxService {
     return mapNote({ ...row, author_name: author?.name ?? null });
   }
 
+  /* ------------------------- canned reply templates ------------------- */
+
+  private async fetchCannedReplyRow(id: string): Promise<Row> {
+    const row = await this.db.one(
+      `SELECT t.*, u.name AS created_by_name
+         FROM social_canned_replies t
+         LEFT JOIN users u ON u.id = t.created_by
+        WHERE t.id = $1`,
+      [id],
+    );
+    if (!row) throw new NotFoundException('Template not found');
+    return row;
+  }
+
+  async listCannedReplies(auth: AuthContext) {
+    this.assert(auth, 'contact:read');
+    const rows = await this.db.rows(
+      `SELECT t.*, u.name AS created_by_name
+         FROM social_canned_replies t
+         LEFT JOIN users u ON u.id = t.created_by
+        ORDER BY lower(t.title), t.created_at, t.id`,
+    );
+    return rows.map(mapCannedReply);
+  }
+
+  async createCannedReply(auth: AuthContext, dto: CreateCannedReplyDto) {
+    this.assert(auth, 'contact:update');
+    const title = dto.title.trim();
+    const body = dto.body.trim();
+    if (!title || !body) {
+      throw new BadRequestException('Template title and message are required');
+    }
+    const id = `stpl-${randomUUID().slice(0, 8)}`;
+    await this.db.query(
+      `INSERT INTO social_canned_replies (id, title, body, created_by, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, NOW(), NOW())`,
+      [id, title, body, auth.userId],
+    );
+    this.events.emit('social:updated', {
+      action: 'template_created',
+      templateId: id,
+    });
+    return mapCannedReply(await this.fetchCannedReplyRow(id));
+  }
+
+  async updateCannedReply(
+    auth: AuthContext,
+    id: string,
+    dto: UpdateCannedReplyDto,
+  ) {
+    this.assert(auth, 'contact:update');
+    const existing = await this.db.one(
+      'SELECT id FROM social_canned_replies WHERE id = $1',
+      [id],
+    );
+    if (!existing) throw new NotFoundException('Template not found');
+
+    const hasTitle = dto.title !== undefined;
+    const hasBody = dto.body !== undefined;
+    if (!hasTitle && !hasBody) {
+      throw new BadRequestException('Provide title and/or body to update');
+    }
+
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    let i = 1;
+    if (hasTitle) {
+      const title = (dto.title ?? '').trim();
+      if (!title) throw new BadRequestException('Template title is required');
+      sets.push(`title = $${i++}`);
+      params.push(title);
+    }
+    if (hasBody) {
+      const body = (dto.body ?? '').trim();
+      if (!body) throw new BadRequestException('Template message is required');
+      sets.push(`body = $${i++}`);
+      params.push(body);
+    }
+    sets.push('updated_at = NOW()');
+    params.push(id);
+    await this.db.query(
+      `UPDATE social_canned_replies SET ${sets.join(', ')} WHERE id = $${i}`,
+      params,
+    );
+    this.events.emit('social:updated', {
+      action: 'template_updated',
+      templateId: id,
+    });
+    return mapCannedReply(await this.fetchCannedReplyRow(id));
+  }
+
+  async deleteCannedReply(auth: AuthContext, id: string) {
+    this.assert(auth, 'contact:update');
+    const deleted = await this.db.one(
+      'DELETE FROM social_canned_replies WHERE id = $1 RETURNING id',
+      [id],
+    );
+    if (!deleted) throw new NotFoundException('Template not found');
+    this.events.emit('social:updated', {
+      action: 'template_deleted',
+      templateId: id,
+    });
+    return { deleted: true, id };
+  }
+
   /* ------------------------------ replies ----------------------------- */
 
   private assertChannelReplyConfigured(channel: SocialChannel): void {
@@ -583,10 +732,42 @@ export class SocialInboxService {
     );
   }
 
+  private async prepareMetaReplyTarget(conversation: Row): Promise<{
+    channel: SocialChannel;
+    recipientExternalId: string;
+    replyToCommentId?: string;
+  }> {
+    const channel = conversation.channel as SocialChannel;
+    this.assertChannelReplyConfigured(channel);
+    let recipientExternalId = String(
+      conversation.external_user_id || conversation.external_thread_id || '',
+    );
+    let replyToCommentId: string | undefined;
+    if (channel === 'FACEBOOK_COMMENT' || channel === 'INSTAGRAM_COMMENT') {
+      const inbound = await this.db.one(
+        `SELECT external_id FROM social_messages
+          WHERE conversation_id = $1 AND direction = 'INBOUND' AND external_id IS NOT NULL
+          ORDER BY created_at DESC, id DESC LIMIT 1`,
+        [conversation.id],
+      );
+      if (!inbound?.external_id) {
+        throw new BadRequestException(
+          'Cannot reply to this comment because the original comment id is missing.',
+        );
+      }
+      replyToCommentId = String(inbound.external_id);
+      recipientExternalId = replyToCommentId;
+    } else if (!recipientExternalId) {
+      throw new BadRequestException(
+        'Cannot reply because the customer recipient id is missing.',
+      );
+    }
+    return { channel, recipientExternalId, replyToCommentId };
+  }
+
   async reply(auth: AuthContext, id: string, dto: ReplyDto) {
     this.assert(auth, 'contact:update');
     const conversation = await this.fetchConversationRow(id);
-    const channel = conversation.channel as SocialChannel;
     const isExternal =
       conversation.source === 'META_WEBHOOK' &&
       Boolean(conversation.external_thread_id);
@@ -610,37 +791,11 @@ export class SocialInboxService {
       };
     }
 
-    this.assertChannelReplyConfigured(channel);
-    let recipientExternalId = String(
-      conversation.external_user_id || conversation.external_thread_id || '',
-    );
-    let replyToCommentId: string | undefined;
-    if (channel === 'FACEBOOK_COMMENT' || channel === 'INSTAGRAM_COMMENT') {
-      const inbound = await this.db.one(
-        `SELECT external_id FROM social_messages
-          WHERE conversation_id = $1 AND direction = 'INBOUND' AND external_id IS NOT NULL
-          ORDER BY created_at DESC, id DESC LIMIT 1`,
-        [id],
-      );
-      if (!inbound?.external_id) {
-        throw new BadRequestException(
-          'Cannot reply to this comment because the original comment id is missing.',
-        );
-      }
-      replyToCommentId = String(inbound.external_id);
-      recipientExternalId = replyToCommentId;
-    } else if (!recipientExternalId) {
-      throw new BadRequestException(
-        'Cannot reply because the customer recipient id is missing.',
-      );
-    }
-
+    const target = await this.prepareMetaReplyTarget(conversation);
     let sendResult: { providerMessageId: string };
     try {
       sendResult = await this.metaGraph.sendReply({
-        channel,
-        recipientExternalId,
-        replyToCommentId,
+        ...target,
         message: dto.message,
       });
     } catch (error) {
@@ -675,6 +830,72 @@ export class SocialInboxService {
     return {
       delivery: 'meta' as const,
       message: mapMessage(message),
+      conversation: mapConversation(await this.fetchConversationRow(id)),
+    };
+  }
+
+  async retryMessage(auth: AuthContext, id: string, messageId: string) {
+    this.assert(auth, 'contact:update');
+    const conversation = await this.fetchConversationRow(id);
+    const existing = await this.db.one(
+      `SELECT * FROM social_messages WHERE id = $1 AND conversation_id = $2`,
+      [messageId, id],
+    );
+    if (!existing) throw new NotFoundException('Message not found');
+    if (existing.direction !== 'OUTBOUND') {
+      throw new BadRequestException('Only outbound messages can be retried');
+    }
+    if (existing.status !== 'FAILED') {
+      throw new BadRequestException('Only failed messages can be retried');
+    }
+
+    const target = await this.prepareMetaReplyTarget(conversation);
+    let sendResult: { providerMessageId: string };
+    try {
+      sendResult = await this.metaGraph.sendReply({
+        ...target,
+        message: String(existing.body ?? ''),
+      });
+    } catch (error) {
+      const detail =
+        error instanceof Error ? error.message : 'Unknown Meta delivery error';
+      await this.db.query(
+        `UPDATE social_messages SET error_message = $2 WHERE id = $1`,
+        [messageId, truncate(detail, 500)],
+      );
+      this.events.emit('social:updated', {
+        action: 'reply_retry_failed',
+        conversationId: id,
+      });
+      this.logger.warn(
+        `Social reply retry failed for conversation ${id}: ${detail}`,
+      );
+      throw new BadGatewayException({
+        message: detail,
+        failedMessageId: messageId,
+      });
+    }
+
+    const updated = await this.db.one(
+      `UPDATE social_messages
+          SET status = 'SENT', provider_message_id = $2, error_message = NULL
+        WHERE id = $1
+        RETURNING *`,
+      [messageId, sendResult.providerMessageId || null],
+    );
+    const author = updated?.author_id
+      ? await this.db.one('SELECT name FROM users WHERE id = $1', [
+          updated.author_id,
+        ])
+      : null;
+    await this.markConversationReplied(id, String(existing.body ?? ''));
+    this.events.emit('social:updated', {
+      action: 'reply_retried',
+      conversationId: id,
+    });
+    return {
+      delivery: 'meta' as const,
+      message: mapMessage({ ...updated, author_name: author?.name ?? null }),
       conversation: mapConversation(await this.fetchConversationRow(id)),
     };
   }

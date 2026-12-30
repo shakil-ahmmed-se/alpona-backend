@@ -4,6 +4,7 @@ import {
   ConflictException,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -21,12 +22,84 @@ import {
   mapReview,
 } from '../../db/mappers';
 import { CurrentUser, Public, RequirePermission } from '../auth/auth.guard';
-import type { AuthContext } from '../auth/auth.types';
-import type { Campaign } from '../../db/database.types';
+import {
+  assertOutletAccess,
+  outletScopeIds,
+  type AuthContext,
+} from '../auth/auth.types';
+import type {
+  Campaign,
+  ReturnRequestStatus,
+  ReturnRequestType,
+} from '../../db/database.types';
+import { NotificationsService } from '../notifications/notifications.service';
+import {
+  CreateReturnDto,
+  CreateReviewDto,
+  ReviewReplyDto,
+  SubscribeNewsletterDto,
+  UpdateReturnStatusDto,
+  UpdateReviewApprovalDto,
+} from './dto/marketing.dto';
+import {
+  ACTIVE_RETURN_STATUSES,
+  isReturnTransitionAllowed,
+} from './returns/return-transition.util';
 
 @Controller()
 export class MarketingController {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  /**
+   * Resolves the customers row linked to an authenticated user. Older records
+   * stored user ids directly in reviews/returns, so callers also accept
+   * `user.userId` as a legacy identifier.
+   */
+  private async resolveCustomerRow(user: AuthContext) {
+    const byUser = await this.db.one(
+      'SELECT * FROM customers WHERE user_id = $1 LIMIT 1',
+      [user.userId],
+    );
+    if (byUser) return byUser;
+    return this.db.one('SELECT * FROM customers WHERE id = $1 LIMIT 1', [
+      user.userId,
+    ]);
+  }
+
+  private mapNewsletterSubscriber(
+    row: {
+      id: unknown;
+      email: unknown;
+      created_at?: unknown;
+    },
+    alreadySubscribed = false,
+  ) {
+    const created = row.created_at;
+    return {
+      id: String(row.id ?? ''),
+      email: String(row.email ?? ''),
+      createdAt:
+        created instanceof Date
+          ? created.toISOString()
+          : String(created ?? ''),
+      alreadySubscribed,
+    };
+  }
+
+  private async getReturnRequestRow(id: string) {
+    return this.db.one(
+      `SELECT r.*, o.order_number, o.outlet_id AS order_outlet_id,
+              c.name AS customer_name
+       FROM return_requests r
+       LEFT JOIN orders o ON o.id = r.order_id
+       LEFT JOIN customers c ON c.id = r.customer_id
+       WHERE r.id = $1`,
+      [id],
+    );
+  }
 
   @Public()
   @Get('coupons')
@@ -489,30 +562,111 @@ export class MarketingController {
   async listReviews(@Query('productId') productId?: string) {
     const rows = productId
       ? await this.db.rows(
-          'SELECT * FROM reviews WHERE is_approved = TRUE AND product_id = $1 ORDER BY created_at DESC',
+          'SELECT * FROM reviews WHERE is_approved = TRUE AND product_id = $1 ORDER BY created_at DESC, id DESC',
           [productId],
         )
       : await this.db.rows(
-          'SELECT * FROM reviews WHERE is_approved = TRUE ORDER BY created_at DESC',
+          'SELECT * FROM reviews WHERE is_approved = TRUE ORDER BY created_at DESC, id DESC LIMIT 200',
         );
     return rows.map(mapReview);
   }
 
+  /** Staff moderation list: includes pending (unapproved) reviews and product names. */
+  @RequirePermission('reviews:moderate')
+  @Get('reviews/admin')
+  async listReviewsAdmin(
+    @Query('status') status?: string,
+    @Query('productId') productId?: string,
+  ) {
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    const normalized = String(status ?? '')
+      .trim()
+      .toLowerCase();
+    if (normalized === 'pending' || normalized === 'unapproved') {
+      conditions.push('r.is_approved = FALSE');
+    } else if (normalized === 'approved') {
+      conditions.push('r.is_approved = TRUE');
+    }
+    if (productId) {
+      params.push(productId);
+      conditions.push(`r.product_id = $${params.length}`);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const rows = await this.db.rows(
+      `SELECT r.*, p.name_en AS product_name, p.name_bn AS product_name_bn
+       FROM reviews r
+       LEFT JOIN products p ON p.id = r.product_id
+       ${where}
+       ORDER BY r.created_at DESC, r.id DESC
+       LIMIT 500`,
+      params,
+    );
+    return rows.map(mapReview);
+  }
+
   @Post('reviews')
-  async createReview(@CurrentUser() user: AuthContext, @Body() body: any) {
+  async createReview(
+    @CurrentUser() user: AuthContext,
+    @Body() body: CreateReviewDto,
+  ) {
+    const product = await this.db.one(
+      'SELECT id FROM products WHERE id = $1 LIMIT 1',
+      [body.productId],
+    );
+    if (!product) throw new NotFoundException('Product not found');
+
+    const customer = await this.resolveCustomerRow(user);
+    const customerId = customer?.id ? String(customer.id) : user.userId;
+    const fallbackName =
+      (customer?.name ? String(customer.name) : '') ||
+      (user.email ? user.email.split('@')[0] : '') ||
+      'Verified Buyer';
+    const customerName = body.customerName?.trim() || fallbackName;
+    const comment = body.comment.trim();
+
+    const duplicate = await this.db.one(
+      'SELECT id FROM reviews WHERE product_id = $1 AND customer_id = $2 LIMIT 1',
+      [body.productId, customerId],
+    );
+    if (duplicate) {
+      throw new ConflictException(
+        'You have already reviewed this product. Please edit or wait for moderation.',
+      );
+    }
+
+    let verifiedPurchase = false;
+    if (customer?.id) {
+      const purchased = await this.db.one(
+        `SELECT 1 AS found
+         FROM orders o
+         JOIN order_items oi ON oi.order_id = o.id
+         WHERE o.customer_id = $1 AND oi.product_id = $2
+           AND (o.status = 'DELIVERED' OR o.payment_status = 'PAID')
+         LIMIT 1`,
+        [String(customer.id), body.productId],
+      );
+      verifiedPurchase = Boolean(purchased);
+    }
+
+    const photoUrls = Array.isArray(body.photoUrls)
+      ? body.photoUrls.map((url) => url.trim()).filter(Boolean)
+      : [];
     const row = await this.db.one(
       `INSERT INTO reviews
-         (id, product_id, customer_id, customer_name, rating, comment, photo_urls, is_approved, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, TRUE, $8)
+         (id, product_id, customer_id, customer_name, rating, comment,
+          photo_urls, is_approved, verified_purchase, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, TRUE, $8, $9)
        RETURNING *`,
       [
         `rev-${randomUUID().slice(0, 8)}`,
         body.productId,
-        user.userId,
-        body.customerName || 'Verified Buyer',
-        Math.min(5, Math.max(1, Number(body.rating) || 5)),
-        String(body.comment || ''),
-        JSON.stringify(Array.isArray(body.photoUrls) ? body.photoUrls : []),
+        customerId,
+        customerName,
+        body.rating,
+        comment,
+        JSON.stringify(photoUrls),
+        verifiedPurchase,
         new Date().toISOString(),
       ],
     );
@@ -520,11 +674,27 @@ export class MarketingController {
   }
 
   @RequirePermission('reviews:moderate')
+  @Patch('reviews/:id/approval')
+  async setReviewApproval(
+    @Param('id') id: string,
+    @Body() body: UpdateReviewApprovalDto,
+  ) {
+    const row = await this.db.one(
+      'UPDATE reviews SET is_approved = $2 WHERE id = $1 RETURNING *',
+      [id, body.isApproved],
+    );
+    if (!row) throw new NotFoundException('Review not found');
+    return mapReview(row);
+  }
+
+  @RequirePermission('reviews:moderate')
   @Post('reviews/:id/reply')
-  async replyReview(@Param('id') id: string, @Body() body: { reply: string }) {
+  async replyReview(@Param('id') id: string, @Body() body: ReviewReplyDto) {
+    const reply = body.reply.trim();
+    if (!reply) throw new BadRequestException('Reply cannot be empty');
     const row = await this.db.one(
       'UPDATE reviews SET seller_reply = $1 WHERE id = $2 RETURNING *',
-      [body.reply, id],
+      [reply, id],
     );
     if (!row) throw new NotFoundException('Review not found');
     return mapReview(row);
@@ -542,33 +712,89 @@ export class MarketingController {
   }
 
   @Post('returns')
-  async createReturn(@CurrentUser() user: AuthContext, @Body() body: any) {
-    const row = await this.db.one(
-      `INSERT INTO return_requests (id, order_id, customer_id, reason, status, created_at)
-       VALUES ($1, $2, $3, $4, 'REQUESTED', $5)
-       RETURNING *`,
-      [
-        `ret-${randomUUID().slice(0, 8)}`,
-        body.orderId,
-        user.userId,
-        body.reason,
-        new Date().toISOString(),
-      ],
+  async createReturn(
+    @CurrentUser() user: AuthContext,
+    @Body() body: CreateReturnDto,
+  ) {
+    const orderRow = await this.db.one(
+      'SELECT * FROM orders WHERE id = $1 LIMIT 1',
+      [body.orderId],
     );
-    return mapReturnRequest(row);
+    if (!orderRow) throw new NotFoundException('Order not found');
+    const customer = await this.resolveCustomerRow(user);
+    const ownerIds = [customer?.id, user.userId]
+      .filter((value): value is string => typeof value === 'string' && !!value)
+      .map(String);
+    if (!ownerIds.includes(String(orderRow.customer_id ?? ''))) {
+      throw new ForbiddenException(
+        'You can only request a return or exchange for your own orders',
+      );
+    }
+    if (String(orderRow.status ?? '').toUpperCase() !== 'DELIVERED') {
+      throw new BadRequestException(
+        'Only delivered orders are eligible for return or exchange',
+      );
+    }
+    const active = await this.db.one(
+      `SELECT id FROM return_requests
+       WHERE order_id = $1 AND status = ANY($2::text[])
+       LIMIT 1`,
+      [body.orderId, ACTIVE_RETURN_STATUSES],
+    );
+    if (active) {
+      throw new ConflictException(
+        'An active return or exchange request already exists for this order',
+      );
+    }
+    const requestType: ReturnRequestType =
+      body.requestType === 'EXCHANGE' ? 'EXCHANGE' : 'RETURN';
+    const id = `ret-${randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    const customerId = customer?.id ? String(customer.id) : user.userId;
+    await this.db.query(
+      `INSERT INTO return_requests
+         (id, order_id, customer_id, request_type, reason, status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, 'REQUESTED', $6, $6)`,
+      [id, body.orderId, customerId, requestType, body.reason.trim(), now],
+    );
+    const row = await this.getReturnRequestRow(id);
+    return mapReturnRequest(row!);
   }
 
   @Get('returns')
   async listReturns(@CurrentUser() user: AuthContext) {
-    const rows =
-      user.role === 'customer'
-        ? await this.db.rows(
-            'SELECT * FROM return_requests WHERE customer_id = $1 ORDER BY created_at DESC',
-            [user.userId],
-          )
+    const baseSelect = `SELECT r.*, o.order_number, o.outlet_id AS order_outlet_id,
+                               c.name AS customer_name
+                        FROM return_requests r
+                        LEFT JOIN orders o ON o.id = r.order_id
+                        LEFT JOIN customers c ON c.id = r.customer_id`;
+    if (user.role === 'customer') {
+      const customer = await this.resolveCustomerRow(user);
+      const ids = [customer?.id, user.userId]
+        .filter((value): value is string => typeof value === 'string' && !!value)
+        .map(String);
+      if (ids.length === 0) return [];
+      const rows = await this.db.rows(
+        `${baseSelect}
+         WHERE r.customer_id = ANY($1::text[])
+         ORDER BY r.created_at DESC, r.id DESC`,
+        [ids],
+      );
+      return rows.map(mapReturnRequest);
+    }
+    const outlets = outletScopeIds(user);
+    const rows = outlets
+      ? outlets.length === 0
+        ? []
         : await this.db.rows(
-            'SELECT * FROM return_requests ORDER BY created_at DESC',
-          );
+            `${baseSelect}
+             WHERE o.outlet_id = ANY($1::text[])
+             ORDER BY r.created_at DESC, r.id DESC`,
+            [outlets],
+          )
+      : await this.db.rows(
+          `${baseSelect} ORDER BY r.created_at DESC, r.id DESC LIMIT 500`,
+        );
     return rows.map(mapReturnRequest);
   }
 
@@ -577,76 +803,104 @@ export class MarketingController {
   async updateReturnStatus(
     @CurrentUser() user: AuthContext,
     @Param('id') id: string,
-    @Body() body: { status: string; adminNotes?: string },
+    @Body() body: UpdateReturnStatusDto,
   ) {
-    const allowed = new Set([
-      'REQUESTED',
-      'UNDER_REVIEW',
-      'APPROVED',
-      'REJECTED',
-      'PICKUP_SCHEDULED',
-      'RECEIVED',
-      'REFUND_PENDING',
-      'REFUNDED',
-      'EXCHANGE_PENDING',
-      'EXCHANGED',
-      'CANCELLED',
-    ]);
-    const status = String(body?.status ?? '')
+    const existing = await this.getReturnRequestRow(id);
+    if (!existing) throw new NotFoundException('Return request not found');
+    assertOutletAccess(user, String(existing.order_outlet_id ?? ''));
+    const currentStatus = String(existing.status ?? '')
       .trim()
-      .toUpperCase();
-    if (!allowed.has(status)) {
-      throw new BadRequestException('Invalid return status');
+      .toUpperCase() as ReturnRequestStatus;
+    const currentType: ReturnRequestType =
+      existing.request_type === 'EXCHANGE' ? 'EXCHANGE' : 'RETURN';
+    const nextStatus = body.status;
+    if (!isReturnTransitionAllowed(currentType, currentStatus, nextStatus)) {
+      throw new BadRequestException(
+        `Cannot transition ${currentType.toLowerCase()} request from ${currentStatus} to ${nextStatus}`,
+      );
     }
-    const row = await this.db.one(
+    const notes =
+      body.adminNotes === undefined ? null : body.adminNotes.trim();
+    await this.db.query(
       `UPDATE return_requests
        SET status = $2,
            admin_notes = COALESCE($3, admin_notes),
            updated_at = NOW()
-       WHERE id = $1
-       RETURNING *`,
-      [id, status, body?.adminNotes ?? null],
+       WHERE id = $1`,
+      [id, nextStatus, notes],
     );
-    if (!row) throw new NotFoundException('Return request not found');
     await this.db.query(
-      `INSERT INTO audit_logs (id, actor_id, actor_role, action, resource, resource_id, details)
-       VALUES ($1, $2, $3, 'RETURN_STATUS_UPDATE', 'return_request', $4, $5::jsonb)`,
+      `INSERT INTO audit_logs
+         (id, actor_id, actor_role, outlet_id, action, resource, resource_id, details)
+       VALUES ($1, $2, $3, $4, 'RETURN_STATUS_UPDATE', 'return_request', $5, $6::jsonb)`,
       [
         `aud-${randomUUID()}`,
         user.userId,
         user.role,
+        existing.order_outlet_id ?? null,
         id,
-        JSON.stringify({ status }),
+        JSON.stringify({
+          from: currentStatus,
+          to: nextStatus,
+          type: currentType,
+        }),
       ],
     );
-    return mapReturnRequest(row);
+    const row = await this.getReturnRequestRow(id);
+    const mapped = mapReturnRequest(row!);
+    void this.notifications.sendReturnStatusChanged(mapped);
+    return mapped;
   }
 
   @Public()
   @Post('newsletter')
-  async subscribeNewsletter(@Body() body: { email: string }) {
-    const email = String(body?.email ?? '')
-      .trim()
-      .toLowerCase();
-    if (!email) {
-      throw new BadRequestException('Email is required');
-    }
+  async subscribeNewsletter(@Body() body: SubscribeNewsletterDto) {
+    const email = body.email.trim().toLowerCase();
+    const existing = await this.db.one(
+      'SELECT * FROM newsletter_subscribers WHERE email = $1 LIMIT 1',
+      [email],
+    );
+    if (existing) return this.mapNewsletterSubscriber(existing, true);
     const now = new Date().toISOString();
-    const row = await this.db.one(
+    const inserted = await this.db.one(
       `INSERT INTO newsletter_subscribers (id, email, created_at)
        VALUES ($1, $2, $3)
-       ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
+       ON CONFLICT (email) DO NOTHING
        RETURNING *`,
       [`sub-${randomUUID().slice(0, 8)}`, email, now],
     );
-    return {
-      id: row!.id,
-      email: row!.email,
-      createdAt:
-        row!.created_at instanceof Date
-          ? row!.created_at.toISOString()
-          : String(row!.created_at ?? now),
-    };
+    if (!inserted) {
+      const raced = await this.db.one(
+        'SELECT * FROM newsletter_subscribers WHERE email = $1 LIMIT 1',
+        [email],
+      );
+      return this.mapNewsletterSubscriber(
+        raced ?? { id: `sub-${randomUUID().slice(0, 8)}`, email, created_at: now },
+        true,
+      );
+    }
+    void this.notifications.sendNewsletterWelcome(email);
+    return this.mapNewsletterSubscriber(inserted);
+  }
+
+  @RequirePermission('coupons:write')
+  @Get('newsletter/admin')
+  async listNewsletterSubscribers() {
+    const rows = await this.db.rows(
+      'SELECT * FROM newsletter_subscribers ORDER BY created_at DESC, id DESC LIMIT 1000',
+    );
+    return rows.map((row) => this.mapNewsletterSubscriber(row));
+  }
+
+  @RequirePermission('coupons:write')
+  @Delete('newsletter/admin/:id')
+  async deleteNewsletterSubscriber(@Param('id') id: string) {
+    const row = await this.db.one(
+      'DELETE FROM newsletter_subscribers WHERE id = $1 RETURNING id',
+      [id],
+    );
+    if (!row) throw new NotFoundException('Subscriber not found');
+    return { deleted: true };
   }
 
   @Public()

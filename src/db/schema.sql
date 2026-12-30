@@ -372,8 +372,13 @@ CREATE TABLE IF NOT EXISTS reviews (
   photo_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
   seller_reply TEXT,
   is_approved BOOLEAN NOT NULL DEFAULT TRUE,
+  verified_purchase BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Verified-buyer badge support for the review moderation workflow.
+ALTER TABLE reviews ADD COLUMN IF NOT EXISTS verified_purchase BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS idx_reviews_product_approved ON reviews(product_id, is_approved, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS return_requests (
   id TEXT PRIMARY KEY,
@@ -381,8 +386,23 @@ CREATE TABLE IF NOT EXISTS return_requests (
   customer_id TEXT NOT NULL,
   reason TEXT NOT NULL,
   status TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  request_type TEXT NOT NULL DEFAULT 'RETURN',
+  admin_notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Return / exchange workflow columns (idempotent upgrades for older databases).
+ALTER TABLE return_requests ADD COLUMN IF NOT EXISTS request_type TEXT NOT NULL DEFAULT 'RETURN';
+ALTER TABLE return_requests ADD COLUMN IF NOT EXISTS admin_notes TEXT;
+ALTER TABLE return_requests ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+CREATE INDEX IF NOT EXISTS idx_return_requests_customer ON return_requests(customer_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_return_requests_order ON return_requests(order_id);
+
+-- One loyalty award/reversal per order keeps ledger writes idempotent.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_loyalty_ledger_order_reason
+  ON loyalty_ledger(order_id, reason)
+  WHERE order_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS wishlists (
   id TEXT PRIMARY KEY,
@@ -521,6 +541,17 @@ CREATE TABLE IF NOT EXISTS social_events (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_social_events_external
   ON social_events(provider, external_id) WHERE external_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_social_events_created ON social_events(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS social_canned_replies (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_social_canned_replies_title
+  ON social_canned_replies(lower(title));
 CREATE TABLE IF NOT EXISTS contact_messages (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

@@ -41,6 +41,8 @@ import {
   outletScopeIds,
 } from '../auth/auth.types';
 import { CartService } from '../cart/cart.service';
+import { LoyaltyService } from '../notifications/loyalty.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const ORDER_STATUS_ALIASES: Record<string, OrderStatus> = {
   pending: 'PENDING_PAYMENT',
@@ -111,6 +113,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly db: DatabaseService,
     private readonly cartService: CartService,
+    private readonly notifications: NotificationsService,
+    private readonly loyalty: LoyaltyService,
   ) {}
 
   onModuleInit() {
@@ -484,7 +488,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         ? undefined
         : rawZoneId;
 
-    return this.db.withInventoryLock(async (client) => {
+    let createdNewOrder = false;
+    const checkoutResult = await this.db.withInventoryLock(async (client) => {
       if (idempotencyKey) {
         await client.query(
           "SELECT pg_advisory_xact_lock(hashtext('alpona:idem:' || $1))",
@@ -741,8 +746,14 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
           [idempotencyKey, JSON.stringify(result)],
         );
       }
+      createdNewOrder = true;
       return result;
     });
+    if (createdNewOrder) {
+      // Fire-and-forget: email failures must never fail checkout.
+      void this.notifications.sendOrderConfirmation(checkoutResult.order);
+    }
+    return checkoutResult;
   }
 
   private nextOrderPrefix(): string {
@@ -1080,9 +1091,20 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async afterOrderPaid(order: Order) {
+    await this.loyalty.awardForPaidOrder({
+      id: order.id,
+      customerId: order.customerId || undefined,
+      grandTotalPoisha: order.grandTotalPoisha,
+      orderNumber: order.orderNumber,
+    });
+    void this.notifications.sendPaymentReceived(order);
+  }
+
   async updateStatus(actor: AuthContext, id: string, rawStatus: string) {
     const status = normalizeOrderStatus(rawStatus);
-    return this.db.withInventoryLock(async (client) => {
+    let changedFrom: string | null = null;
+    const result = await this.db.withInventoryLock(async (client) => {
       const orderRow = await client.query(
         'SELECT * FROM orders WHERE id = $1 FOR UPDATE',
         [id],
@@ -1143,12 +1165,23 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       order.status = status;
       order.paymentStatus = paymentStatus;
       order.updatedAt = now;
+      changedFrom = from;
       return this.withItems(order, client);
     });
+    const fromStatus = changedFrom as string | null;
+    if (fromStatus && fromStatus !== status) {
+      void this.notifications.sendOrderStatusChanged(
+        result,
+        fromStatus,
+        status,
+      );
+    }
+    return result;
   }
 
   async collectCod(actor: AuthContext, id: string, requestedAmount?: number) {
-    return this.db.tx(async (client) => {
+    let fullyPaidOrder: Order | null = null;
+    const updatedOrder = await this.db.tx(async (client) => {
       const orderRow = await client.query(
         'SELECT * FROM orders WHERE id = $1 FOR UPDATE',
         [id],
@@ -1196,8 +1229,13 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       order.codCollectedPoisha = amountPoisha;
       order.paymentStatus = paymentStatus;
       order.updatedAt = now;
-      return this.withItems(order, client);
+      const nextOrder = await this.withItems(order, client);
+      if (paymentStatus === 'PAID') fullyPaidOrder = nextOrder;
+      return nextOrder;
     });
+    const paidOrder = fullyPaidOrder as Order | null;
+    if (paidOrder) await this.afterOrderPaid(paidOrder);
+    return updatedOrder;
   }
 
   async assignCourier(
@@ -1254,7 +1292,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async reconcileCod(actor: AuthContext, id: string) {
-    return this.db.tx(async (client) => {
+    let newlyPaidOrder: Order | null = null;
+    const bundle = await this.db.tx(async (client) => {
       const orderRow = await client.query(
         'SELECT * FROM orders WHERE id = $1 FOR UPDATE',
         [id],
@@ -1295,12 +1334,17 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       if (paidNow) order.codCollectedPoisha = order.grandTotalPoisha;
       order.updatedAt = now;
       const items = await this.getItems(order.id, client);
+      const fullOrder = { ...order, items };
+      if (paidNow) newlyPaidOrder = fullOrder;
       return {
-        order: { ...order, items },
+        order: fullOrder,
         shipment: this.buildShipment(order),
         items,
       };
     });
+    const paidOrder = newlyPaidOrder as Order | null;
+    if (paidOrder) await this.afterOrderPaid(paidOrder);
+    return bundle;
   }
 
   async refundOrder(
@@ -1319,7 +1363,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Refund reason is required');
     }
 
-    return this.db.withInventoryLock(async (client) => {
+    let fullyRefundedOrder: Order | null = null;
+    const refund = await this.db.withInventoryLock(async (client) => {
       const orderRow = await client.query(
         'SELECT * FROM orders WHERE id = $1 FOR UPDATE',
         [id],
@@ -1412,8 +1457,25 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         order.outletId,
         client,
       );
+      if (fullyRefunded) {
+        fullyRefundedOrder = {
+          ...order,
+          status: nextStatus,
+          paymentStatus,
+        };
+      }
       return refund;
     });
+    const refundedOrder = fullyRefundedOrder as Order | null;
+    if (refundedOrder) {
+      await this.loyalty.reverseForRefundedOrder({
+        id: refundedOrder.id,
+        customerId: refundedOrder.customerId || undefined,
+        grandTotalPoisha: refundedOrder.grandTotalPoisha,
+        orderNumber: refundedOrder.orderNumber,
+      });
+    }
+    return refund;
   }
 
   async getInvoice(actor: AuthContext, orderId: string) {

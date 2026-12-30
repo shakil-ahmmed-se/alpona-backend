@@ -391,6 +391,8 @@ export function mapReview(r: Row): Review {
   return {
     id: r.id,
     productId: r.product_id,
+    productName: r.product_name ? String(r.product_name) : undefined,
+    productNameBn: r.product_name_bn ? String(r.product_name_bn) : undefined,
     customerId: r.customer_id,
     customerName: r.customer_name,
     rating: num(r.rating),
@@ -398,6 +400,7 @@ export function mapReview(r: Row): Review {
     photoUrls: jsonArray<string>(r.photo_urls),
     sellerReply: r.seller_reply ?? undefined,
     isApproved: Boolean(r.is_approved),
+    verifiedPurchase: Boolean(r.verified_purchase),
     createdAt: toIso(r.created_at),
   };
 }
@@ -406,10 +409,15 @@ export function mapReturnRequest(r: Row): ReturnRequest {
   return {
     id: r.id,
     orderId: r.order_id,
+    orderNumber: r.order_number ?? undefined,
     customerId: r.customer_id,
+    customerName: r.customer_name ?? undefined,
+    type: r.request_type === 'EXCHANGE' ? 'EXCHANGE' : 'RETURN',
     reason: r.reason,
     status: r.status,
+    adminNotes: r.admin_notes ? String(r.admin_notes) : undefined,
     createdAt: toIso(r.created_at),
+    updatedAt: r.updated_at ? toIso(r.updated_at) : undefined,
   };
 }
 

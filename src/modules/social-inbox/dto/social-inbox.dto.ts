@@ -1,5 +1,6 @@
 import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -41,6 +42,11 @@ export class ListConversationsQueryDto {
   @IsString()
   @MaxLength(100)
   query?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  awaitingReply?: boolean;
 }
 
 export class CreateConversationDto {
@@ -109,6 +115,36 @@ export class ReplyDto {
   @IsOptional()
   @IsIn(['AUTO', 'LOG_ONLY'])
   deliveryMode?: 'AUTO' | 'LOG_ONLY';
+}
+
+export class CreateCannedReplyDto {
+  @Transform(trimString)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  title!: string;
+
+  @Transform(trimString)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  body!: string;
+}
+
+export class UpdateCannedReplyDto {
+  @IsOptional()
+  @Transform(trimString)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  title?: string;
+
+  @IsOptional()
+  @Transform(trimString)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  body?: string;
 }
 
 export class SearchProductsQueryDto {

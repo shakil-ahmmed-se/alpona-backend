@@ -30,6 +30,8 @@ import { insertReturning } from '../../db/sql.util';
 import { signPaymentResultToken } from '../../common/utils/payment-result-token.util';
 import { CurrentUser, Public, RequirePermission } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/auth.types';
+import { LoyaltyService } from '../notifications/loyalty.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { SslCommerzService } from './sslcommerz.service';
 import {
   InitiatePaymentDto,
@@ -51,6 +53,8 @@ export class PaymentsController {
   constructor(
     private readonly db: DatabaseService,
     private readonly sslCommerz: SslCommerzService,
+    private readonly notifications: NotificationsService,
+    private readonly loyalty: LoyaltyService,
   ) {}
 
   @RequirePermission('settings:payments:manage')
@@ -209,7 +213,8 @@ export class PaymentsController {
   async verify(@Body() body: VerifyPaymentDto) {
     this.assertSimulationAllowed();
 
-    return this.db.withInventoryLock(async (client) => {
+    let paidOrderForHooks: Order | null = null;
+    const result = await this.db.withInventoryLock(async (client) => {
       const attemptRes = await client.query(
         'SELECT * FROM payment_attempts WHERE id = $1 FOR UPDATE',
         [body.paymentAttemptId],
@@ -432,15 +437,33 @@ export class PaymentsController {
       order.reservationExpiresAt = undefined;
       order.updatedAt = now;
 
+      const fullOrder = await this.withItems(order, client);
+      paidOrderForHooks = fullOrder;
       return {
         status: 'PAID',
         orderId: order.id,
         trxId: paidAttempt.trxId,
-        order: await this.withItems(order, client),
+        order: fullOrder,
         attempt: paidAttempt,
         paymentAttempt: paidAttempt,
       };
     });
+
+    const paidOrder = paidOrderForHooks as Order | null;
+    if (paidOrder) {
+      await this.loyalty.awardForPaidOrder({
+        id: paidOrder.id,
+        customerId: paidOrder.customerId || undefined,
+        grandTotalPoisha: paidOrder.grandTotalPoisha,
+        orderNumber: paidOrder.orderNumber,
+      });
+      const trxId =
+        result && typeof result === 'object' && 'trxId' in result
+          ? ((result as { trxId?: string | null }).trxId ?? undefined)
+          : undefined;
+      void this.notifications.sendPaymentReceived(paidOrder, trxId);
+    }
+    return result;
   }
 
   @Public()

@@ -18,6 +18,7 @@ import { normalizeBdPhone } from '../../common/utils/phone.util';
 import { DatabaseService } from '../../db/database.service';
 import { mapUser } from '../../db/mappers';
 import { User } from '../../db/database.types';
+import { NotificationsService } from '../notifications/notifications.service';
 import { AuthContext } from './auth.types';
 import {
   buildGoogleAuthorizeUrl,
@@ -48,7 +49,10 @@ export class AuthService {
     Number(process.env.OTP_EXPIRES_IN_SECONDS || 300) * 1000;
   private readonly otpMaxAttempts = Number(process.env.OTP_MAX_ATTEMPTS || 5);
 
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   private get googleClientId(): string {
     return process.env.GOOGLE_CLIENT_ID?.trim() ?? '';
@@ -234,6 +238,11 @@ export class AuthService {
         ],
       );
       await this.ensureCustomerForUser(client, user, phone || '');
+    });
+    // Fire-and-forget: a mail outage must never block account creation.
+    void this.notifications.sendWelcomeEmail({
+      name: user.name,
+      email: user.email,
     });
     return this.issueToken(user);
   }

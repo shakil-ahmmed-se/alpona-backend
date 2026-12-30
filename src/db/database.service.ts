@@ -33,6 +33,7 @@ const ALL_TABLES = [
   'social_events',
   'social_messages',
   'social_conversation_notes',
+  'social_canned_replies',
   'social_conversations',
   'social_accounts',
   'idempotency_keys',

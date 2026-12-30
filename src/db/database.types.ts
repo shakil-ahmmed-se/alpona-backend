@@ -305,9 +305,29 @@ export interface Campaign {
   updatedAt: string;
 }
 
+export const RETURN_REQUEST_STATUSES = [
+  'REQUESTED',
+  'UNDER_REVIEW',
+  'APPROVED',
+  'REJECTED',
+  'PICKUP_SCHEDULED',
+  'RECEIVED',
+  'REFUND_PENDING',
+  'REFUNDED',
+  'EXCHANGE_PENDING',
+  'EXCHANGED',
+  'CANCELLED',
+] as const;
+
+export type ReturnRequestStatus = (typeof RETURN_REQUEST_STATUSES)[number];
+
+export type ReturnRequestType = 'RETURN' | 'EXCHANGE';
+
 export interface Review {
   id: string;
   productId: string;
+  productName?: string;
+  productNameBn?: string;
   customerId: string;
   customerName: string;
   rating: number;
@@ -315,16 +335,22 @@ export interface Review {
   photoUrls: string[];
   sellerReply?: string;
   isApproved: boolean;
+  verifiedPurchase: boolean;
   createdAt: string;
 }
 
 export interface ReturnRequest {
   id: string;
   orderId: string;
+  orderNumber?: string;
   customerId: string;
+  customerName?: string;
+  type: ReturnRequestType;
   reason: string;
-  status: 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'COMPLETED';
+  status: ReturnRequestStatus;
+  adminNotes?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface Wishlist {

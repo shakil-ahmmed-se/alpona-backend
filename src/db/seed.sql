@@ -66,3 +66,9 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO platform_settings (key, value) VALUES
   ('global', '{"storeName":"Alpona","vatRateBps":750,"vatRatePercent":7.5,"reservationMinutes":15,"reservationTtlMinutes":15,"codEnabled":true,"codFailBlockThreshold":3,"maxQtyPerVariantPerOrder":5,"mockLatencyMsMin":250,"mockLatencyMsMax":700,"failureInjectionRate":0}'::jsonb)
 ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO social_canned_replies (id, title, body, created_by) VALUES
+  ('stpl-delivery', 'Delivery timeline', 'Thank you for reaching out to Alpona! We deliver nationwide. Dhaka usually arrives in 1-2 days and outside Dhaka in 2-4 days. Which product are you interested in?', 'usr-admin'),
+  ('stpl-size', 'Size guidance', 'Happy to help with sizing! Please share your usual size and the product name, and we will confirm the best fit and available stock.', 'usr-admin'),
+  ('stpl-payment', 'Payment and COD', 'We accept bKash, Nagad, cards, and cash on delivery. Share your delivery area and we will confirm the total with delivery charge.', 'usr-admin')
+ON CONFLICT (id) DO NOTHING;

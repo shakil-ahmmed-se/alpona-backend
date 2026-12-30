@@ -16,6 +16,7 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { EventsModule } from './modules/events/events.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { MarketingModule } from './modules/marketing/marketing.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { SocialInboxModule } from './modules/social-inbox/social-inbox.module';
@@ -32,6 +33,7 @@ import { WishlistModule } from './modules/wishlist/wishlist.module';
     CartModule,
     OrdersModule,
     PaymentsModule,
+    NotificationsModule,
     InventoryModule,
     CustomersModule,
     MarketingModule,

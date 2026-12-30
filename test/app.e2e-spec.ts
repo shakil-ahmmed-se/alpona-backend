@@ -2236,5 +2236,353 @@ describe('Alpona E-Commerce API (e2e)', () => {
         .send({})
         .expect(400);
     });
+
+    it('tracks conversations awaiting reply and filters the queue', async () => {
+      const created = await request(app.getHttpServer())
+        .post('/api/v1/social-inbox')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({
+          channel: 'MESSENGER',
+          customerName: 'Awaiting Filter Lead',
+          subject: 'Needs a reply',
+          message: 'Is the black kurti available?',
+        })
+        .expect(201);
+      expect(created.body.awaitingReply).toBe(true);
+      const id = created.body.id;
+
+      const awaiting = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox')
+        .query({ awaitingReply: 'true', query: 'Awaiting Filter Lead' })
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(awaiting.body.items).toHaveLength(1);
+      expect(awaiting.body.items[0]).toMatchObject({
+        id,
+        awaitingReply: true,
+        status: 'NEW',
+      });
+      expect(awaiting.body.summary.awaitingReply).toBeGreaterThanOrEqual(1);
+
+      const replied = await request(app.getHttpServer())
+        .post(`/api/v1/social-inbox/${id}/reply`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ message: 'Yes, it is in stock.' })
+        .expect(201);
+      expect(replied.body.conversation.awaitingReply).toBe(false);
+
+      const afterReply = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox')
+        .query({ awaitingReply: 'true', query: 'Awaiting Filter Lead' })
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(afterReply.body.items).toHaveLength(0);
+
+      const stillListed = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox')
+        .query({ query: 'Awaiting Filter Lead' })
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(stillListed.body.items[0].awaitingReply).toBe(false);
+
+      // A fresh webhook comment creates another awaiting-reply conversation
+      // until staff records or sends a reply.
+      const commentId = `e2e-await-${randomUUID().slice(0, 8)}`;
+      await signedWebhook(
+        {
+          object: 'page',
+          entry: [
+            {
+              id: 'page-e2e-1',
+              time: 1767000900,
+              changes: [
+                {
+                  field: 'feed',
+                  value: {
+                    item: 'comment',
+                    verb: 'add',
+                    comment_id: commentId,
+                    post_id: 'e2e-post-await',
+                    from: { id: 'fb-user-await', name: 'Webhook Awaiting Lead' },
+                    message: 'Do you have this in maroon?',
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        'e2e-app-secret',
+      ).expect(200);
+      const webhookAwaiting = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox')
+        .query({ awaitingReply: 'true', query: 'Webhook Awaiting Lead' })
+        .set('Authorization', `Bearer ${managerToken}`)
+        .expect(200);
+      expect(webhookAwaiting.body.items).toHaveLength(1);
+      const webhookConversation = webhookAwaiting.body.items[0];
+      expect(webhookConversation).toMatchObject({
+        source: 'META_WEBHOOK',
+        status: 'NEW',
+        awaitingReply: true,
+      });
+
+      const loggedReply = await request(app.getHttpServer())
+        .post(`/api/v1/social-inbox/${webhookConversation.id}/reply`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ message: 'We will check and confirm.', deliveryMode: 'LOG_ONLY' })
+        .expect(201);
+      expect(loggedReply.body.message.status).toBe('LOGGED');
+      expect(loggedReply.body.conversation.awaitingReply).toBe(false);
+      const goneFromAwaiting = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox')
+        .query({ awaitingReply: 'true', query: 'Webhook Awaiting Lead' })
+        .set('Authorization', `Bearer ${managerToken}`)
+        .expect(200);
+      expect(goneFromAwaiting.body.items).toHaveLength(0);
+    });
+
+    it('retries failed outbound replies through the Graph API', async () => {
+      const list = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox')
+        .query({ channel: 'FACEBOOK_COMMENT', query: 'E2E Customer' })
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(list.body.items.length).toBeGreaterThan(0);
+      const conversationId = list.body.items[0].id;
+
+      const failureSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+        ok: false,
+        status: 503,
+        statusText: 'Service Unavailable',
+        json: async () => ({
+          error: { message: 'Temporary Graph outage' },
+        }),
+      } as unknown as Response);
+      let failedMessageId = '';
+      try {
+        const failed = await request(app.getHttpServer())
+          .post(`/api/v1/social-inbox/${conversationId}/reply`)
+          .set('Authorization', `Bearer ${salesToken}`)
+          .send({ message: 'Please retry this reply after the outage.' })
+          .expect(502);
+        failedMessageId = failed.body.failedMessageId;
+        expect(failedMessageId).toBeTruthy();
+        expect(String(failed.body.message)).toContain('Temporary Graph outage');
+      } finally {
+        failureSpy.mockRestore();
+      }
+
+      const detail = await request(app.getHttpServer())
+        .get(`/api/v1/social-inbox/${conversationId}`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      const failedRow = detail.body.messages.find(
+        (m: any) => m.id === failedMessageId,
+      );
+      expect(failedRow).toMatchObject({
+        direction: 'OUTBOUND',
+        status: 'FAILED',
+        body: 'Please retry this reply after the outage.',
+      });
+      expect(failedRow.errorMessage).toContain('Temporary Graph outage');
+      const inboundComment = [...detail.body.messages]
+        .reverse()
+        .find((m: any) => m.direction === 'INBOUND');
+
+      await request(app.getHttpServer())
+        .post(
+          `/api/v1/social-inbox/${conversationId}/messages/${failedMessageId}/retry`,
+        )
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .post(
+          `/api/v1/social-inbox/${conversationId}/messages/smsg-does-not-exist/retry`,
+        )
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(404);
+      await request(app.getHttpServer())
+        .post(
+          `/api/v1/social-inbox/${conversationId}/messages/${inboundComment.id}/retry`,
+        )
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(400);
+
+      // Missing credentials block the retry cleanly and keep the failed row.
+      delete process.env.META_PAGE_ACCESS_TOKEN;
+      try {
+        const unconfigured = await request(app.getHttpServer())
+          .post(
+            `/api/v1/social-inbox/${conversationId}/messages/${failedMessageId}/retry`,
+          )
+          .set('Authorization', `Bearer ${salesToken}`)
+          .expect(503);
+        expect(String(unconfigured.body.message)).toContain(
+          'META_PAGE_ACCESS_TOKEN',
+        );
+      } finally {
+        process.env.META_PAGE_ACCESS_TOKEN = 'page-e2e-token';
+      }
+
+      const successSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ id: 'meta-retry-200' }),
+      } as unknown as Response);
+      try {
+        const retried = await request(app.getHttpServer())
+          .post(
+            `/api/v1/social-inbox/${conversationId}/messages/${failedMessageId}/retry`,
+          )
+          .set('Authorization', `Bearer ${salesToken}`)
+          .expect(201);
+        expect(retried.body.delivery).toBe('meta');
+        expect(retried.body.message).toMatchObject({
+          id: failedMessageId,
+          direction: 'OUTBOUND',
+          status: 'SENT',
+          providerMessageId: 'meta-retry-200',
+          errorMessage: null,
+          body: 'Please retry this reply after the outage.',
+          authorName: 'Sales Associate',
+        });
+        expect(retried.body.conversation.status).toBe('IN_PROGRESS');
+        expect(retried.body.conversation.awaitingReply).toBe(false);
+
+        expect(successSpy).toHaveBeenCalledTimes(1);
+        const [url, init] = successSpy.mock.calls[0] as [string, RequestInit];
+        expect(url).toBe(
+          `https://graph.facebook.com/v23.0/${encodeURIComponent(inboundComment.externalId)}/comments`,
+        );
+        const sent = JSON.parse(String(init.body));
+        expect(sent).toMatchObject({
+          message: 'Please retry this reply after the outage.',
+          access_token: 'page-e2e-token',
+        });
+      } finally {
+        successSpy.mockRestore();
+      }
+
+      const secondRetry = await request(app.getHttpServer())
+        .post(
+          `/api/v1/social-inbox/${conversationId}/messages/${failedMessageId}/retry`,
+        )
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(400);
+      expect(String(secondRetry.body.message)).toContain('Only failed');
+    });
+
+    it('manages canned reply templates with validation and RBAC', async () => {
+      const seeded = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox/templates')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(Array.isArray(seeded.body)).toBe(true);
+      expect(seeded.body.length).toBeGreaterThanOrEqual(3);
+      const deliveryTemplate = seeded.body.find(
+        (tpl: any) => tpl.title === 'Delivery timeline',
+      );
+      expect(deliveryTemplate).toMatchObject({
+        createdBy: 'usr-admin',
+        createdByName: 'System Admin',
+      });
+      expect(deliveryTemplate.body).toContain('nationwide');
+
+      await request(app.getHttpServer())
+        .get('/api/v1/social-inbox/templates')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .post('/api/v1/social-inbox/templates')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ title: 'Nope', body: 'Not allowed' })
+        .expect(403);
+
+      const created = await request(app.getHttpServer())
+        .post('/api/v1/social-inbox/templates')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({
+          title: '  Wholesale enquiry  ',
+          body: '  Thanks for your interest! Our team will share wholesale pricing shortly.  ',
+        })
+        .expect(201);
+      expect(created.body).toMatchObject({
+        title: 'Wholesale enquiry',
+        body: 'Thanks for your interest! Our team will share wholesale pricing shortly.',
+        createdBy: 'usr-sales',
+        createdByName: 'Sales Associate',
+      });
+      const templateId = created.body.id;
+
+      await request(app.getHttpServer())
+        .post('/api/v1/social-inbox/templates')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ title: '   ', body: 'Body' })
+        .expect(400);
+      await request(app.getHttpServer())
+        .post('/api/v1/social-inbox/templates')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ title: 'Title', body: '   ' })
+        .expect(400);
+      await request(app.getHttpServer())
+        .post('/api/v1/social-inbox/templates')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ title: 'x'.repeat(81), body: 'Body' })
+        .expect(400);
+
+      const updated = await request(app.getHttpServer())
+        .patch(`/api/v1/social-inbox/templates/${templateId}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ title: '  Wholesale pricing  ' })
+        .expect(200);
+      expect(updated.body).toMatchObject({
+        id: templateId,
+        title: 'Wholesale pricing',
+        body: 'Thanks for your interest! Our team will share wholesale pricing shortly.',
+      });
+      await request(app.getHttpServer())
+        .patch(`/api/v1/social-inbox/templates/${templateId}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({})
+        .expect(400);
+      await request(app.getHttpServer())
+        .patch(`/api/v1/social-inbox/templates/${templateId}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ body: '   ' })
+        .expect(400);
+      await request(app.getHttpServer())
+        .patch('/api/v1/social-inbox/templates/stpl-missing')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ title: 'Missing' })
+        .expect(404);
+      await request(app.getHttpServer())
+        .patch(`/api/v1/social-inbox/templates/${templateId}`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ title: 'Nope' })
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .delete(`/api/v1/social-inbox/templates/${templateId}`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(403);
+      const deleted = await request(app.getHttpServer())
+        .delete(`/api/v1/social-inbox/templates/${templateId}`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(deleted.body).toEqual({ deleted: true, id: templateId });
+
+      const afterDelete = await request(app.getHttpServer())
+        .get('/api/v1/social-inbox/templates')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(
+        afterDelete.body.some((tpl: any) => tpl.id === templateId),
+      ).toBe(false);
+      await request(app.getHttpServer())
+        .delete(`/api/v1/social-inbox/templates/${templateId}`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(404);
+    });
   });
 });
