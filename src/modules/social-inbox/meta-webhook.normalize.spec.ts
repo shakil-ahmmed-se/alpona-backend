@@ -26,11 +26,23 @@ describe('normalizeMetaPayload', () => {
               },
               {
                 field: 'feed',
-                value: { item: 'comment', verb: 'add', comment_id: 'cmt-2', post_id: 'post-9', from: { id: 'page-1', name: 'Alpona' }, message: 'Our own reply' },
+                value: {
+                  item: 'comment',
+                  verb: 'add',
+                  comment_id: 'cmt-2',
+                  post_id: 'post-9',
+                  from: { id: 'page-1', name: 'Alpona' },
+                  message: 'Our own reply',
+                },
               },
               {
                 field: 'feed',
-                value: { item: 'like', verb: 'add', post_id: 'post-9', from: { id: 'user-2' } },
+                value: {
+                  item: 'like',
+                  verb: 'add',
+                  post_id: 'post-9',
+                  from: { id: 'user-2' },
+                },
               },
             ],
           },
@@ -90,7 +102,9 @@ describe('normalizeMetaPayload', () => {
                 timestamp: 1767000003000,
                 message: {
                   mid: 'm-3',
-                  attachments: [{ payload: { url: 'https://cdn.example.com/ref.jpg' } }],
+                  attachments: [
+                    { payload: { url: 'https://cdn.example.com/ref.jpg' } },
+                  ],
                 },
               },
             ],
@@ -134,7 +148,10 @@ describe('normalizeMetaPayload', () => {
                   id: 'igc-1',
                   text: 'Price please',
                   from: { id: 'ig-user-1', username: 'sadia.styles' },
-                  media: { id: 'media-7', permalink: 'https://instagram.com/p/abc/' },
+                  media: {
+                    id: 'media-7',
+                    permalink: 'https://instagram.com/p/abc/',
+                  },
                 },
               },
             ],
@@ -183,7 +200,9 @@ describe('normalizeMetaPayload', () => {
               {
                 field: 'messages',
                 value: {
-                  contacts: [{ wa_id: '8801712345678', profile: { name: 'Rumana' } }],
+                  contacts: [
+                    { wa_id: '8801712345678', profile: { name: 'Rumana' } },
+                  ],
                   messages: [
                     {
                       id: 'wamid.1',
@@ -227,7 +246,10 @@ describe('normalizeMetaPayload', () => {
   });
 
   it('ignores unsupported objects', () => {
-    const result = normalizeMetaPayload({ object: 'user', entry: [] }, { now: fixedNow });
+    const result = normalizeMetaPayload(
+      { object: 'user', entry: [] },
+      { now: fixedNow },
+    );
     expect(result.events).toHaveLength(0);
     expect(result.ignored[0].reason).toBe('unsupported_object_user');
   });

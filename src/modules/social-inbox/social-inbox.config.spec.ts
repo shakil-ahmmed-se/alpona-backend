@@ -56,8 +56,13 @@ describe('social-inbox config', () => {
       'INSTAGRAM_DM',
       'WHATSAPP',
     ]);
-    expect(channels.every((c) => !c.configured && c.accountName === null)).toBe(true);
-    expect(channels[0].missing).toEqual(['META_PAGE_ID', 'META_PAGE_ACCESS_TOKEN']);
+    expect(channels.every((c) => !c.configured && c.accountName === null)).toBe(
+      true,
+    );
+    expect(channels[0].missing).toEqual([
+      'META_PAGE_ID',
+      'META_PAGE_ACCESS_TOKEN',
+    ]);
     expect(channels[4].missing).toEqual([
       'WHATSAPP_PHONE_NUMBER_ID',
       'WHATSAPP_ACCESS_TOKEN',
@@ -97,7 +102,9 @@ describe('social-inbox config', () => {
     expect(byChannel.WHATSAPP.configured).toBe(true);
     expect(getWebhookMissingEnv(config)).toEqual([]);
     expect(JSON.stringify(channels)).not.toContain('secret-');
-    expect(JSON.stringify(getWebhookMissingEnv(config))).not.toContain('secret-');
+    expect(JSON.stringify(getWebhookMissingEnv(config))).not.toContain(
+      'secret-',
+    );
   });
 
   it('uses the graph version with a v-prefix and treats only Meta channels as reply-capable', () => {

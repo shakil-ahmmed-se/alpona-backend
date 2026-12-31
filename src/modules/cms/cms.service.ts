@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DatabaseService } from '../../db/database.service';
 import type { AuthContext } from '../auth/auth.types';
@@ -14,6 +18,26 @@ export interface CmsSectionInput {
   status?: 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'ARCHIVED';
   startsAt?: string | null;
   endsAt?: string | null;
+}
+
+const CAMPAIGN_STATUSES = [
+  'DRAFT',
+  'SCHEDULED',
+  'ACTIVE',
+  'EXPIRED',
+  'ARCHIVED',
+] as const;
+
+function assertValidCampaignStatus(status: unknown): void {
+  if (
+    status !== undefined &&
+    status !== null &&
+    !CAMPAIGN_STATUSES.includes(status as (typeof CAMPAIGN_STATUSES)[number])
+  ) {
+    throw new BadRequestException(
+      `status must be one of: ${CAMPAIGN_STATUSES.join(', ')}`,
+    );
+  }
 }
 
 @Injectable()
@@ -286,6 +310,7 @@ export class CmsService {
   }
 
   async createCampaign(auth: AuthContext, input: Record<string, any>) {
+    assertValidCampaignStatus(input?.status);
     const id = `cmp-${randomUUID()}`;
     const row = await this.db.one(
       `INSERT INTO campaigns
@@ -329,6 +354,7 @@ export class CmsService {
     id: string,
     input: Record<string, any>,
   ) {
+    assertValidCampaignStatus(input?.status);
     const existing = await this.db.one(
       'SELECT id FROM campaigns WHERE id = $1',
       [id],

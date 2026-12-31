@@ -8,7 +8,9 @@ import {
   Patch,
   Post,
   Query,
+  Req,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { RateLimit } from '../../common/guards/rate-limit.guard';
 import { CurrentUser, Public, RequirePermission } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/auth.types';
@@ -29,9 +31,12 @@ export class OrdersController {
   @Post('checkout')
   checkout(
     @Body() body: CheckoutDto,
-    @Headers('idempotency-key') idempotencyKey?: string,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Req() req: Request & { user?: AuthContext },
   ) {
-    return this.ordersService.checkout(body, idempotencyKey);
+    // Public checkout: guests have no token, but a signed-in customer's JWT
+    // (populated by the guard on public routes) links the order to their account.
+    return this.ordersService.checkout(body, idempotencyKey, req.user);
   }
 
   @Get('orders')

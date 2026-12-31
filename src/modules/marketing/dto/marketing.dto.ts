@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -76,7 +77,7 @@ export class CreateReturnDto {
 }
 
 export class UpdateReturnStatusDto {
-  @IsIn(RETURN_REQUEST_STATUSES as unknown as string[])
+  @IsIn(RETURN_REQUEST_STATUSES)
   status!: ReturnRequestStatus;
 
   @IsOptional()
@@ -86,6 +87,7 @@ export class UpdateReturnStatusDto {
 }
 
 export class SubscribeNewsletterDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsEmail()
   @MaxLength(254)
   email!: string;

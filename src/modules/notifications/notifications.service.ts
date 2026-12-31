@@ -75,7 +75,10 @@ export class NotificationsService {
     }
   }
 
-  async sendWelcomeEmail(user: { name?: string; email?: string }): Promise<void> {
+  async sendWelcomeEmail(user: {
+    name?: string;
+    email?: string;
+  }): Promise<void> {
     try {
       const email = user.email?.trim();
       if (!email) return;

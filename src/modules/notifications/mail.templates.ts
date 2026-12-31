@@ -87,9 +87,7 @@ const RETURN_STATUS_LABELS: Record<string, string> = {
 };
 
 export function returnStatusLabel(status: string): string {
-  return (
-    RETURN_STATUS_LABELS[String(status ?? '').toUpperCase()] ?? status
-  );
+  return RETURN_STATUS_LABELS[String(status ?? '').toUpperCase()] ?? status;
 }
 
 export function welcomeEmail(input: {
@@ -226,7 +224,12 @@ export function returnStatusEmail(input: {
   return {
     subject,
     text: plain(paragraphs),
-    html: layout(input.appName, subject, paragraphs.filter(Boolean), `Alpona customer care`),
+    html: layout(
+      input.appName,
+      subject,
+      paragraphs.filter(Boolean),
+      `Alpona customer care`,
+    ),
   };
 }
 

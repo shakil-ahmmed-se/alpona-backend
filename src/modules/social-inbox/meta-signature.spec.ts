@@ -15,7 +15,9 @@ describe('Meta webhook signature', () => {
 
   it('rejects tampered bodies, wrong secrets, and missing headers', () => {
     const signature = computeMetaSignature(rawBody, secret);
-    const tampered = Buffer.from(rawBody.toString('utf8').replace('page-1', 'page-2'));
+    const tampered = Buffer.from(
+      rawBody.toString('utf8').replace('page-1', 'page-2'),
+    );
     expect(verifyMetaSignature(tampered, signature, secret)).toBe(false);
     expect(verifyMetaSignature(rawBody, signature, 'other-secret')).toBe(false);
     expect(verifyMetaSignature(rawBody, undefined, secret)).toBe(false);

@@ -96,10 +96,7 @@ export class SocialInboxController {
 
   @RequirePermission('contact:update')
   @Post()
-  create(
-    @CurrentUser() user: AuthContext,
-    @Body() dto: CreateConversationDto,
-  ) {
+  create(@CurrentUser() user: AuthContext, @Body() dto: CreateConversationDto) {
     return this.socialInbox.createConversation(user, dto);
   }
 

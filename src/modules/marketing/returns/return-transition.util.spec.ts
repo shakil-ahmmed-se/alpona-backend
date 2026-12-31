@@ -53,9 +53,9 @@ describe('return transition rules', () => {
     expect(
       isReturnTransitionAllowed('RETURN', 'APPROVED', 'EXCHANGE_PENDING'),
     ).toBe(false);
-    expect(
-      isReturnTransitionAllowed('RETURN', 'RECEIVED', 'EXCHANGED'),
-    ).toBe(false);
+    expect(isReturnTransitionAllowed('RETURN', 'RECEIVED', 'EXCHANGED')).toBe(
+      false,
+    );
   });
 
   it('allows re-saving the same status (notes-only update)', () => {

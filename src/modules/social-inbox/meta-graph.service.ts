@@ -59,7 +59,9 @@ export class MetaGraphService {
       });
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'network error';
-      throw new MetaGraphError(`Unable to reach Meta while ${actionLabel}: ${detail}`);
+      throw new MetaGraphError(
+        `Unable to reach Meta while ${actionLabel}: ${detail}`,
+      );
     }
 
     const data = (await response.json().catch(() => ({}))) as {
@@ -71,7 +73,8 @@ export class MetaGraphService {
 
     if (!response.ok || data.error) {
       const detail =
-        data.error?.message ?? `HTTP ${response.status} ${response.statusText}`.trim();
+        data.error?.message ??
+        `HTTP ${response.status} ${response.statusText}`.trim();
       throw new MetaGraphError(
         `Meta rejected the ${actionLabel}: ${detail}`,
         response.status,
@@ -89,7 +92,10 @@ export class MetaGraphService {
     return { providerMessageId: String(id || '') };
   }
 
-  async replyToFacebookComment(commentId: string, message: string): Promise<MetaSendResult> {
+  async replyToFacebookComment(
+    commentId: string,
+    message: string,
+  ): Promise<MetaSendResult> {
     const config = getMetaSocialConfig();
     return this.post(
       `${encodeURIComponent(commentId)}/comments`,
@@ -100,7 +106,10 @@ export class MetaGraphService {
     );
   }
 
-  async replyToInstagramComment(commentId: string, message: string): Promise<MetaSendResult> {
+  async replyToInstagramComment(
+    commentId: string,
+    message: string,
+  ): Promise<MetaSendResult> {
     const config = getMetaSocialConfig();
     return this.post(
       `${encodeURIComponent(commentId)}/replies`,
@@ -111,7 +120,10 @@ export class MetaGraphService {
     );
   }
 
-  async sendMessengerMessage(recipientId: string, message: string): Promise<MetaSendResult> {
+  async sendMessengerMessage(
+    recipientId: string,
+    message: string,
+  ): Promise<MetaSendResult> {
     const config = getMetaSocialConfig();
     return this.post(
       `${encodeURIComponent(config.pageId)}/messages`,
@@ -126,7 +138,10 @@ export class MetaGraphService {
     );
   }
 
-  async sendInstagramMessage(recipientId: string, message: string): Promise<MetaSendResult> {
+  async sendInstagramMessage(
+    recipientId: string,
+    message: string,
+  ): Promise<MetaSendResult> {
     const config = getMetaSocialConfig();
     return this.post(
       `${encodeURIComponent(config.igBusinessAccountId)}/messages`,
@@ -140,7 +155,10 @@ export class MetaGraphService {
     );
   }
 
-  async sendWhatsAppMessage(recipientId: string, message: string): Promise<MetaSendResult> {
+  async sendWhatsAppMessage(
+    recipientId: string,
+    message: string,
+  ): Promise<MetaSendResult> {
     const config = getMetaSocialConfig();
     return this.post(
       `${encodeURIComponent(config.whatsappPhoneNumberId)}/messages`,
@@ -175,13 +193,24 @@ export class MetaGraphService {
           input.message,
         );
       case 'MESSENGER':
-        return this.sendMessengerMessage(input.recipientExternalId, input.message);
+        return this.sendMessengerMessage(
+          input.recipientExternalId,
+          input.message,
+        );
       case 'INSTAGRAM_DM':
-        return this.sendInstagramMessage(input.recipientExternalId, input.message);
+        return this.sendInstagramMessage(
+          input.recipientExternalId,
+          input.message,
+        );
       case 'WHATSAPP':
-        return this.sendWhatsAppMessage(input.recipientExternalId, input.message);
+        return this.sendWhatsAppMessage(
+          input.recipientExternalId,
+          input.message,
+        );
       default:
-        throw new MetaGraphError(`Replies are not supported for ${input.channel}`);
+        throw new MetaGraphError(
+          `Replies are not supported for ${input.channel}`,
+        );
     }
   }
 }

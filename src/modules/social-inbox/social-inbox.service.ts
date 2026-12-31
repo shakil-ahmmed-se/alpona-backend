@@ -54,11 +54,13 @@ function truncate(text: string, max: number): string {
 }
 
 function jsonStringArray(value: unknown): string[] {
-  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string');
+  if (Array.isArray(value))
+    return value.filter((v): v is string => typeof v === 'string');
   if (typeof value === 'string') {
     try {
       const parsed: unknown = JSON.parse(value);
-      if (Array.isArray(parsed)) return parsed.filter((v): v is string => typeof v === 'string');
+      if (Array.isArray(parsed))
+        return parsed.filter((v): v is string => typeof v === 'string');
     } catch {
       return [];
     }
@@ -84,7 +86,10 @@ function mapAccount(row: Row) {
 function isAwaitingReply(row: Row): boolean {
   if (row.status === 'RESOLVED') return false;
   if (!row.last_reply_at || !row.last_message_at) return true;
-  return new Date(row.last_message_at).getTime() > new Date(row.last_reply_at).getTime();
+  return (
+    new Date(row.last_message_at).getTime() >
+    new Date(row.last_reply_at).getTime()
+  );
 }
 
 function mapConversation(row: Row) {
@@ -257,7 +262,9 @@ export class SocialInboxService {
       descriptors.push({
         platform: 'WHATSAPP',
         externalId: config.whatsappPhoneNumberId,
-        name: config.whatsappDisplayName || `WhatsApp ${config.whatsappPhoneNumberId}`,
+        name:
+          config.whatsappDisplayName ||
+          `WhatsApp ${config.whatsappPhoneNumberId}`,
         username: null,
       });
     }
@@ -333,7 +340,10 @@ export class SocialInboxService {
     return row;
   }
 
-  async listConversations(auth: AuthContext, filters: ListConversationsQueryDto) {
+  async listConversations(
+    auth: AuthContext,
+    filters: ListConversationsQueryDto,
+  ) {
     this.assert(auth, 'contact:read');
     const channel = filters.channel || null;
     const status = filters.status || null;
@@ -461,7 +471,10 @@ export class SocialInboxService {
       [messageId, id, dto.customerName, dto.message, now],
     );
 
-    this.events.emit('social:updated', { action: 'created', conversationId: id });
+    this.events.emit('social:updated', {
+      action: 'created',
+      conversationId: id,
+    });
     const joined = await this.fetchConversationRow(row!.id);
     return mapConversation(joined);
   }
@@ -485,9 +498,7 @@ export class SocialInboxService {
       auth.outletIds.includes(outletId),
     );
     if (!sharesScope) {
-      throw new ForbiddenException(
-        'Assignee must share one of your outlets',
-      );
+      throw new ForbiddenException('Assignee must share one of your outlets');
     }
   }
 
@@ -506,13 +517,16 @@ export class SocialInboxService {
     const hasStatus = dto.status !== undefined;
     const hasAssignee = dto.assignedTo !== undefined;
     if (!hasStatus && !hasAssignee) {
-      throw new BadRequestException('Provide status and/or assignedTo to update');
+      throw new BadRequestException(
+        'Provide status and/or assignedTo to update',
+      );
     }
 
     let nextAssignee: string | null | undefined;
     if (hasAssignee) {
       this.assert(auth, 'contact:assign');
-      const raw = typeof dto.assignedTo === 'string' ? dto.assignedTo.trim() : '';
+      const raw =
+        typeof dto.assignedTo === 'string' ? dto.assignedTo.trim() : '';
       if (!raw) {
         nextAssignee = null;
       } else {
@@ -539,7 +553,10 @@ export class SocialInboxService {
       params,
     );
 
-    this.events.emit('social:updated', { action: 'updated', conversationId: id });
+    this.events.emit('social:updated', {
+      action: 'updated',
+      conversationId: id,
+    });
     return mapConversation(await this.fetchConversationRow(id));
   }
 
@@ -783,7 +800,10 @@ export class SocialInboxService {
         authorId: auth.userId,
       });
       await this.markConversationReplied(id, dto.message);
-      this.events.emit('social:updated', { action: 'replied', conversationId: id });
+      this.events.emit('social:updated', {
+        action: 'replied',
+        conversationId: id,
+      });
       return {
         delivery: 'manual' as const,
         message: mapMessage(message),
@@ -808,10 +828,11 @@ export class SocialInboxService {
         errorMessage: truncate(detail, 500),
         authorId: auth.userId,
       });
-      this.events.emit('social:updated', { action: 'reply_failed', conversationId: id });
-      this.logger.warn(
-        `Social reply failed for conversation ${id}: ${detail}`,
-      );
+      this.events.emit('social:updated', {
+        action: 'reply_failed',
+        conversationId: id,
+      });
+      this.logger.warn(`Social reply failed for conversation ${id}: ${detail}`);
       throw new BadGatewayException({
         message: detail,
         failedMessageId: failed.id,
@@ -826,7 +847,10 @@ export class SocialInboxService {
       authorId: auth.userId,
     });
     await this.markConversationReplied(id, dto.message);
-    this.events.emit('social:updated', { action: 'replied', conversationId: id });
+    this.events.emit('social:updated', {
+      action: 'replied',
+      conversationId: id,
+    });
     return {
       delivery: 'meta' as const,
       message: mapMessage(message),
@@ -971,7 +995,9 @@ export class SocialInboxService {
             sku: String(row.sku),
             color: String(row.color ?? ''),
             size: String(row.size ?? ''),
-            pricePoisha: Number(row.variant_sale_price ?? row.price_poisha ?? 0),
+            pricePoisha: Number(
+              row.variant_sale_price ?? row.price_poisha ?? 0,
+            ),
             availableByOutlet,
             totalAvailable,
           };
@@ -1135,7 +1161,12 @@ export class SocialInboxService {
            VALUES ($1, 'META', $2, $3, $4::jsonb, 'PROCESSING', NOW())
            ON CONFLICT DO NOTHING
            RETURNING id`,
-          [eventRowId, event.eventType, dedupeKey, JSON.stringify(event.raw ?? {})],
+          [
+            eventRowId,
+            event.eventType,
+            dedupeKey,
+            JSON.stringify(event.raw ?? {}),
+          ],
         );
         if (!inserted) {
           duplicates += 1;
@@ -1146,10 +1177,8 @@ export class SocialInboxService {
           event.accountPlatform,
           config,
         );
-        const { conversationId, created } = await this.upsertInboundConversation(
-          event,
-          accountId,
-        );
+        const { conversationId, created } =
+          await this.upsertInboundConversation(event, accountId);
 
         const messageRow = await this.db.one(
           `INSERT INTO social_messages

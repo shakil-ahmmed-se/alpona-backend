@@ -46,20 +46,30 @@ function asRecord(value: unknown): Record<string, any> {
 }
 
 function toIsoTimestamp(value: unknown, fallback: Date): string {
-  if (value === undefined || value === null || value === '') return fallback.toISOString();
+  if (value === undefined || value === null || value === '')
+    return fallback.toISOString();
   const numeric = Number(value);
   const date = Number.isFinite(numeric)
     ? new Date(numeric < 1e12 ? numeric * 1000 : numeric)
     : new Date(String(value));
-  return Number.isNaN(date.getTime()) ? fallback.toISOString() : date.toISOString();
+  return Number.isNaN(date.getTime())
+    ? fallback.toISOString()
+    : date.toISOString();
 }
 
-function threadForComments(value: Record<string, any>, fallbackId: string): string {
-  return String(value.post_id ?? value.media?.id ?? value.parent_id ?? fallbackId);
+function threadForComments(
+  value: Record<string, any>,
+  fallbackId: string,
+): string {
+  return String(
+    value.post_id ?? value.media?.id ?? value.parent_id ?? fallbackId,
+  );
 }
 
 function firstAttachmentUrl(message: Record<string, any>): string | null {
-  const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+  const attachments = Array.isArray(message.attachments)
+    ? message.attachments
+    : [];
   const url = attachments[0]?.payload?.url ?? attachments[0]?.image_url ?? null;
   return typeof url === 'string' && url ? url : null;
 }
@@ -86,20 +96,31 @@ export function normalizeMetaPayload(
       const entryPageId = String(entry.id ?? '');
       const timestamp = toIsoTimestamp(entry.time, fallbackNow);
 
-      for (const rawChange of Array.isArray(entry.changes) ? entry.changes : []) {
+      for (const rawChange of Array.isArray(entry.changes)
+        ? entry.changes
+        : []) {
         const change = asRecord(rawChange);
         const value = asRecord(change.value);
         const field = String(change.field ?? '');
         if (field !== 'feed') {
-          ignored.push({ reason: `page_change_${field || 'unknown'}`, raw: change });
+          ignored.push({
+            reason: `page_change_${field || 'unknown'}`,
+            raw: change,
+          });
           continue;
         }
         if (value.item !== 'comment') {
-          ignored.push({ reason: `feed_item_${String(value.item ?? 'unknown')}`, raw: value });
+          ignored.push({
+            reason: `feed_item_${String(value.item ?? 'unknown')}`,
+            raw: value,
+          });
           continue;
         }
         if (value.verb !== 'add') {
-          ignored.push({ reason: `feed_verb_${String(value.verb ?? 'unknown')}`, raw: value });
+          ignored.push({
+            reason: `feed_verb_${String(value.verb ?? 'unknown')}`,
+            raw: value,
+          });
           continue;
         }
         const commentId = String(value.comment_id ?? value.id ?? '');
@@ -130,7 +151,9 @@ export function normalizeMetaPayload(
           externalId: commentId,
           threadId: threadForComments(value, commentId),
           userId: senderId,
-          userName: String(from.name ?? '').trim() || `Facebook user ${senderId.slice(-6) || commentId.slice(-6)}`,
+          userName:
+            String(from.name ?? '').trim() ||
+            `Facebook user ${senderId.slice(-6) || commentId.slice(-6)}`,
           userHandle: null,
           message,
           attachmentUrl,
@@ -146,7 +169,9 @@ export function normalizeMetaPayload(
         });
       }
 
-      for (const rawEvent of Array.isArray(entry.messaging) ? entry.messaging : []) {
+      for (const rawEvent of Array.isArray(entry.messaging)
+        ? entry.messaging
+        : []) {
         const event = asRecord(rawEvent);
         if (event.read || event.delivery || event.reaction) {
           ignored.push({ reason: 'messenger_non_message_event', raw: event });
@@ -208,12 +233,17 @@ export function normalizeMetaPayload(
       const entryIgId = String(entry.id ?? '');
       const timestamp = toIsoTimestamp(entry.time, fallbackNow);
 
-      for (const rawChange of Array.isArray(entry.changes) ? entry.changes : []) {
+      for (const rawChange of Array.isArray(entry.changes)
+        ? entry.changes
+        : []) {
         const change = asRecord(rawChange);
         const value = asRecord(change.value);
         const field = String(change.field ?? '');
         if (field !== 'comments') {
-          ignored.push({ reason: `instagram_change_${field || 'unknown'}`, raw: change });
+          ignored.push({
+            reason: `instagram_change_${field || 'unknown'}`,
+            raw: change,
+          });
           continue;
         }
         const from = asRecord(value.from);
@@ -221,10 +251,15 @@ export function normalizeMetaPayload(
         const username = String(from.username ?? '').trim();
         if (
           (senderId && senderId === entryIgId) ||
-          (senderId && options.igAccountId && senderId === options.igAccountId) ||
+          (senderId &&
+            options.igAccountId &&
+            senderId === options.igAccountId) ||
           (username && options.igAccountId && username === options.igAccountId)
         ) {
-          ignored.push({ reason: 'instagram_comment_from_account', raw: value });
+          ignored.push({
+            reason: 'instagram_comment_from_account',
+            raw: value,
+          });
           continue;
         }
         const commentId = String(value.id ?? '');
@@ -247,7 +282,9 @@ export function normalizeMetaPayload(
           externalId: commentId,
           threadId: threadForComments(value, commentId),
           userId: senderId,
-          userName: username ? `@${username}` : `Instagram user ${senderId.slice(-6) || commentId.slice(-6)}`,
+          userName: username
+            ? `@${username}`
+            : `Instagram user ${senderId.slice(-6) || commentId.slice(-6)}`,
           userHandle: username ? `@${username}` : null,
           message,
           attachmentUrl: null,
@@ -258,7 +295,9 @@ export function normalizeMetaPayload(
         });
       }
 
-      for (const rawEvent of Array.isArray(entry.messaging) ? entry.messaging : []) {
+      for (const rawEvent of Array.isArray(entry.messaging)
+        ? entry.messaging
+        : []) {
         const event = asRecord(rawEvent);
         if (event.read || event.delivery || event.reaction) {
           ignored.push({ reason: 'instagram_non_message_event', raw: event });
@@ -271,8 +310,15 @@ export function normalizeMetaPayload(
         }
         const senderObj = asRecord(event.sender);
         const senderId = String(senderObj.id ?? '');
-        if (!senderId || senderId === entryIgId || (options.igAccountId && senderId === options.igAccountId)) {
-          ignored.push({ reason: 'instagram_dm_from_account_or_missing', raw: event });
+        if (
+          !senderId ||
+          senderId === entryIgId ||
+          (options.igAccountId && senderId === options.igAccountId)
+        ) {
+          ignored.push({
+            reason: 'instagram_dm_from_account_or_missing',
+            raw: event,
+          });
           continue;
         }
         const attachmentUrl = firstAttachmentUrl(messageObj);
@@ -291,7 +337,9 @@ export function normalizeMetaPayload(
           externalId: messageObj.mid ? String(messageObj.mid) : null,
           threadId: senderId,
           userId: senderId,
-          userName: username ? `@${username}` : `Instagram user ${senderId.slice(-6)}`,
+          userName: username
+            ? `@${username}`
+            : `Instagram user ${senderId.slice(-6)}`,
           userHandle: username ? `@${username}` : null,
           message: body,
           attachmentUrl,
@@ -308,11 +356,16 @@ export function normalizeMetaPayload(
   if (object === 'whatsapp_business_account') {
     for (const rawEntry of entries) {
       const entry = asRecord(rawEntry);
-      for (const rawChange of Array.isArray(entry.changes) ? entry.changes : []) {
+      for (const rawChange of Array.isArray(entry.changes)
+        ? entry.changes
+        : []) {
         const change = asRecord(rawChange);
         const value = asRecord(change.value);
         if (String(change.field ?? '') !== 'messages') {
-          ignored.push({ reason: `whatsapp_change_${String(change.field ?? 'unknown')}`, raw: change });
+          ignored.push({
+            reason: `whatsapp_change_${String(change.field ?? 'unknown')}`,
+            raw: change,
+          });
           continue;
         }
         const contacts = Array.isArray(value.contacts) ? value.contacts : [];
@@ -320,10 +373,14 @@ export function normalizeMetaPayload(
         for (const rawContact of contacts) {
           const contact = asRecord(rawContact);
           const waId = String(contact.wa_id ?? '');
-          const profileName = String(asRecord(contact.profile).name ?? '').trim();
+          const profileName = String(
+            asRecord(contact.profile).name ?? '',
+          ).trim();
           if (waId && profileName) namesByWaId.set(waId, profileName);
         }
-        for (const rawMessage of Array.isArray(value.messages) ? value.messages : []) {
+        for (const rawMessage of Array.isArray(value.messages)
+          ? value.messages
+          : []) {
           const msg = asRecord(rawMessage);
           const from = String(msg.from ?? '');
           if (!from) {
@@ -332,12 +389,16 @@ export function normalizeMetaPayload(
           }
           const textBody = String(asRecord(msg.text).body ?? '').trim();
           const fallbackBody =
-            String(asRecord(asRecord(msg.interactive).button_reply).title ?? '').trim() ||
+            String(
+              asRecord(asRecord(msg.interactive).button_reply).title ?? '',
+            ).trim() ||
             String(asRecord(msg.button).text ?? '').trim() ||
             (textBody ? '' : `[${String(msg.type ?? 'message')}]`);
           const body = textBody || fallbackBody;
           const attachmentUrl =
-            String(asRecord(msg.image).link ?? asRecord(msg.document).link ?? '').trim() || null;
+            String(
+              asRecord(msg.image).link ?? asRecord(msg.document).link ?? '',
+            ).trim() || null;
           events.push({
             eventType: 'whatsapp_message',
             channel: 'WHATSAPP',
@@ -360,6 +421,9 @@ export function normalizeMetaPayload(
     return { events, ignored };
   }
 
-  ignored.push({ reason: `unsupported_object_${object || 'unknown'}`, raw: payload });
+  ignored.push({
+    reason: `unsupported_object_${object || 'unknown'}`,
+    raw: payload,
+  });
   return { events, ignored };
 }

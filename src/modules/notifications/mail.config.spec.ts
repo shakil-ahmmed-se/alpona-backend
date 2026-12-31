@@ -9,7 +9,7 @@ import {
 
 describe('mail config', () => {
   it('defaults to disabled when nothing is configured', () => {
-    const config = readMailConfig({} as NodeJS.ProcessEnv);
+    const config = readMailConfig({});
     expect(config.mode).toBe('disabled');
     expect(getPublicMailStatus(config)).toEqual({
       enabled: false,
@@ -24,7 +24,7 @@ describe('mail config', () => {
       MAIL_PROVIDER: 'resend',
       RESEND_API_KEY: 're_secret',
       MAIL_FROM: 'Alpona <hello@alpona.test>',
-    } as NodeJS.ProcessEnv);
+    });
     expect(config.mode).toBe('resend');
     expect(config.apiKey).toBe('re_secret');
     const status = getPublicMailStatus(config);
@@ -37,7 +37,7 @@ describe('mail config', () => {
   it('supports log-only mode for staging verification', () => {
     const config = readMailConfig({
       MAIL_LOG_ONLY: 'true',
-    } as NodeJS.ProcessEnv);
+    });
     expect(config.mode).toBe('log');
     expect(config.from).toContain('@');
   });
@@ -45,7 +45,7 @@ describe('mail config', () => {
   it('trims the first frontend origin from a comma-separated list', () => {
     const config = readMailConfig({
       FRONTEND_URL: 'https://shop.alpona.test/, http://localhost:3001',
-    } as NodeJS.ProcessEnv);
+    });
     expect(config.frontendUrl).toBe('https://shop.alpona.test');
   });
 });
@@ -116,7 +116,7 @@ describe('MailService', () => {
       status: 200,
       json: async () => ({ id: 'email_123' }),
     });
-    global.fetch = fetchMock as unknown as typeof fetch;
+    global.fetch = fetchMock;
 
     const service = new MailService();
     const result = await service.send({
@@ -140,9 +140,7 @@ describe('MailService', () => {
     process.env.MAIL_PROVIDER = 'resend';
     process.env.RESEND_API_KEY = 're_test_key';
     process.env.MAIL_FROM = 'Alpona <hello@alpona.test>';
-    global.fetch = jest
-      .fn()
-      .mockRejectedValue(new Error('network down')) as unknown as typeof fetch;
+    global.fetch = jest.fn().mockRejectedValue(new Error('network down'));
     const service = new MailService();
     const result = await service.send({
       to: 'customer@alpona.test',
@@ -157,7 +155,7 @@ describe('MailService', () => {
   it('succeeds without network calls in log mode', async () => {
     process.env.MAIL_PROVIDER = 'log';
     const fetchMock = jest.fn();
-    global.fetch = fetchMock as unknown as typeof fetch;
+    global.fetch = fetchMock;
     const service = new MailService();
     const result = await service.send({
       to: 'customer@alpona.test',

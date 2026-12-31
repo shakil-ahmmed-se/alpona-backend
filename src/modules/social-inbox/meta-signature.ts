@@ -18,6 +18,11 @@ export function verifyMetaSignature(
 ): boolean {
   if (!signatureHeader || !appSecret) return false;
   const provided = Buffer.from(signatureHeader.trim(), 'utf8');
-  const expected = Buffer.from(computeMetaSignature(rawBody, appSecret), 'utf8');
-  return provided.length === expected.length && timingSafeEqual(provided, expected);
+  const expected = Buffer.from(
+    computeMetaSignature(rawBody, appSecret),
+    'utf8',
+  );
+  return (
+    provided.length === expected.length && timingSafeEqual(provided, expected)
+  );
 }

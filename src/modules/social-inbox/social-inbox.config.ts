@@ -84,7 +84,9 @@ function readFirstEnv(...keys: string[]): string {
 function normalizeGraphVersion(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return 'v23.0';
-  return /^v\d+(\.\d+)?$/i.test(trimmed) ? trimmed.toLowerCase() : `v${trimmed}`;
+  return /^v\d+(\.\d+)?$/i.test(trimmed)
+    ? trimmed.toLowerCase()
+    : `v${trimmed}`;
 }
 
 /**

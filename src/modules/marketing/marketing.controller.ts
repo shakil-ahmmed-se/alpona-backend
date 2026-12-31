@@ -75,17 +75,15 @@ export class MarketingController {
       email: unknown;
       created_at?: unknown;
     },
-    alreadySubscribed = false,
+    alreadySubscribed?: boolean,
   ) {
     const created = row.created_at;
     return {
       id: String(row.id ?? ''),
       email: String(row.email ?? ''),
       createdAt:
-        created instanceof Date
-          ? created.toISOString()
-          : String(created ?? ''),
-      alreadySubscribed,
+        created instanceof Date ? created.toISOString() : String(created ?? ''),
+      ...(alreadySubscribed === undefined ? {} : { alreadySubscribed }),
     };
   }
 
@@ -758,7 +756,7 @@ export class MarketingController {
       [id, body.orderId, customerId, requestType, body.reason.trim(), now],
     );
     const row = await this.getReturnRequestRow(id);
-    return mapReturnRequest(row!);
+    return mapReturnRequest(row);
   }
 
   @Get('returns')
@@ -771,7 +769,9 @@ export class MarketingController {
     if (user.role === 'customer') {
       const customer = await this.resolveCustomerRow(user);
       const ids = [customer?.id, user.userId]
-        .filter((value): value is string => typeof value === 'string' && !!value)
+        .filter(
+          (value): value is string => typeof value === 'string' && !!value,
+        )
         .map(String);
       if (ids.length === 0) return [];
       const rows = await this.db.rows(
@@ -819,8 +819,7 @@ export class MarketingController {
         `Cannot transition ${currentType.toLowerCase()} request from ${currentStatus} to ${nextStatus}`,
       );
     }
-    const notes =
-      body.adminNotes === undefined ? null : body.adminNotes.trim();
+    const notes = body.adminNotes === undefined ? null : body.adminNotes.trim();
     await this.db.query(
       `UPDATE return_requests
        SET status = $2,
@@ -847,7 +846,7 @@ export class MarketingController {
       ],
     );
     const row = await this.getReturnRequestRow(id);
-    const mapped = mapReturnRequest(row!);
+    const mapped = mapReturnRequest(row);
     void this.notifications.sendReturnStatusChanged(mapped);
     return mapped;
   }
@@ -875,12 +874,16 @@ export class MarketingController {
         [email],
       );
       return this.mapNewsletterSubscriber(
-        raced ?? { id: `sub-${randomUUID().slice(0, 8)}`, email, created_at: now },
+        raced ?? {
+          id: `sub-${randomUUID().slice(0, 8)}`,
+          email,
+          created_at: now,
+        },
         true,
       );
     }
     void this.notifications.sendNewsletterWelcome(email);
-    return this.mapNewsletterSubscriber(inserted);
+    return this.mapNewsletterSubscriber(inserted, false);
   }
 
   @RequirePermission('coupons:write')

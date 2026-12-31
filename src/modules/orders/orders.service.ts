@@ -400,37 +400,48 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       "SELECT * FROM customers WHERE phone = $1 AND phone <> '' LIMIT 1 FOR UPDATE",
       [phone],
     );
-    if (existingRes.rows[0]) {
-      const customer = mapCustomer(existingRes.rows[0]);
-      if (!customer.userId && userId) {
-        const bound = await client.query(
-          'SELECT id FROM customers WHERE user_id = $1 LIMIT 1',
-          [userId],
-        );
-        if (bound.rows.length === 0) {
+    const phoneCustomer = existingRes.rows[0]
+      ? mapCustomer(existingRes.rows[0])
+      : null;
+
+    if (userId) {
+      const boundRes = await client.query(
+        'SELECT * FROM customers WHERE user_id = $1 LIMIT 1 FOR UPDATE',
+        [userId],
+      );
+      const boundCustomer = boundRes.rows[0]
+        ? mapCustomer(boundRes.rows[0])
+        : null;
+      if (boundCustomer) {
+        // Accounts get a customer row at registration (usually without a phone
+        // yet). Keep the order attached to that row so loyalty, returns and
+        // order history stay visible to the signed-in customer.
+        if (!boundCustomer.phone) {
+          await client.query('UPDATE customers SET phone = $1 WHERE id = $2', [
+            phone,
+            boundCustomer.id,
+          ]);
+        }
+        return boundCustomer;
+      }
+      if (phoneCustomer) {
+        if (!phoneCustomer.userId) {
           await client.query(
             'UPDATE customers SET user_id = $1 WHERE id = $2',
-            [userId, customer.id],
+            [userId, phoneCustomer.id],
           );
-          customer.userId = userId;
+          phoneCustomer.userId = userId;
         }
+        return phoneCustomer;
       }
-      return customer;
-    }
-
-    let linkUserId: string | null = userId ?? null;
-    if (linkUserId) {
-      const bound = await client.query(
-        'SELECT id FROM customers WHERE user_id = $1 LIMIT 1',
-        [linkUserId],
-      );
-      if (bound.rows.length > 0) linkUserId = null;
+    } else if (phoneCustomer) {
+      return phoneCustomer;
     }
 
     const now = new Date().toISOString();
     const row = await insertReturning(this.db, client, 'customers', [
       ['id', `cust-${randomUUID().slice(0, 8)}`],
-      ['user_id', linkUserId],
+      ['user_id', userId ?? null],
       ['name', name],
       ['phone', phone],
       ['tags', '[]', 'jsonb'],

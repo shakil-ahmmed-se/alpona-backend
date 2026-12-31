@@ -72,7 +72,9 @@ export class CreateConversationDto {
   message!: string;
 
   @IsOptional()
-  @ValidateIf((_, value) => value !== undefined && value !== null && value !== '')
+  @ValidateIf(
+    (_, value) => value !== undefined && value !== null && value !== '',
+  )
   @Transform(trimString)
   @IsUrl({ protocols: ['https'], require_protocol: true })
   @MaxLength(2000)

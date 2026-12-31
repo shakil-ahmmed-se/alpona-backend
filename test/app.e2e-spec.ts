@@ -1858,6 +1858,7 @@ describe('Alpona E-Commerce API (e2e)', () => {
   });
 
   describe('Social Inbox (Meta webhooks, replies, RBAC, social selling)', () => {
+    const metaGraphVersion = process.env.META_GRAPH_VERSION?.trim() || 'v23.0';
     const metaEnvKeys = [
       'META_APP_SECRET',
       'META_WEBHOOK_VERIFY_TOKEN',
@@ -1928,7 +1929,8 @@ describe('Alpona E-Commerce API (e2e)', () => {
       expect(status.body.webhookMissing).toEqual(['META_WEBHOOK_VERIFY_TOKEN']);
       expect(JSON.stringify(status.body)).not.toContain('e2e-app-secret');
       expect(
-        status.body.channels.find((c: any) => c.channel === 'MESSENGER').missing,
+        status.body.channels.find((c: any) => c.channel === 'MESSENGER')
+          .missing,
       ).toEqual(['META_PAGE_ID', 'META_PAGE_ACCESS_TOKEN']);
 
       await request(app.getHttpServer())
@@ -1954,13 +1956,21 @@ describe('Alpona E-Commerce API (e2e)', () => {
     it('verifies the Meta webhook challenge and rejects bad tokens or signatures', async () => {
       await request(app.getHttpServer())
         .get('/api/v1/webhooks/meta')
-        .query({ 'hub.mode': 'subscribe', 'hub.verify_token': 'anything', 'hub.challenge': 'c1' })
+        .query({
+          'hub.mode': 'subscribe',
+          'hub.verify_token': 'anything',
+          'hub.challenge': 'c1',
+        })
         .expect(503);
 
       process.env.META_WEBHOOK_VERIFY_TOKEN = 'verify-challenge-token';
       await request(app.getHttpServer())
         .get('/api/v1/webhooks/meta')
-        .query({ 'hub.mode': 'subscribe', 'hub.verify_token': 'wrong', 'hub.challenge': 'c1' })
+        .query({
+          'hub.mode': 'subscribe',
+          'hub.verify_token': 'wrong',
+          'hub.challenge': 'c1',
+        })
         .expect(403);
       await request(app.getHttpServer())
         .get('/api/v1/webhooks/meta')
@@ -2020,7 +2030,9 @@ describe('Alpona E-Commerce API (e2e)', () => {
           },
         ],
       };
-      const first = await signedWebhook(fbPayload, 'e2e-app-secret').expect(200);
+      const first = await signedWebhook(fbPayload, 'e2e-app-secret').expect(
+        200,
+      );
       expect(first.body).toMatchObject({
         received: true,
         receivedEvents: 1,
@@ -2028,7 +2040,9 @@ describe('Alpona E-Commerce API (e2e)', () => {
         duplicates: 0,
         failed: 0,
       });
-      const duplicate = await signedWebhook(fbPayload, 'e2e-app-secret').expect(200);
+      const duplicate = await signedWebhook(fbPayload, 'e2e-app-secret').expect(
+        200,
+      );
       expect(duplicate.body).toMatchObject({ processed: 0, duplicates: 1 });
 
       const list = await request(app.getHttpServer())
@@ -2082,7 +2096,7 @@ describe('Alpona E-Commerce API (e2e)', () => {
         expect(fetchSpy).toHaveBeenCalledTimes(1);
         const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
         expect(url).toBe(
-          `https://graph.facebook.com/v23.0/${encodeURIComponent(commentId)}/comments`,
+          `https://graph.facebook.com/${metaGraphVersion}/${encodeURIComponent(commentId)}/comments`,
         );
         const sent = JSON.parse(String(init.body));
         expect(sent).toMatchObject({
@@ -2106,7 +2120,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
                 sender: { id: 'psid-e2e-9', name: 'Messenger Buyer' },
                 recipient: { id: 'page-e2e-1' },
                 timestamp: 1767000500000,
-                message: { mid: `e2e-mid-${randomUUID().slice(0, 8)}`, text: 'Need delivery to Khulna' },
+                message: {
+                  mid: `e2e-mid-${randomUUID().slice(0, 8)}`,
+                  text: 'Need delivery to Khulna',
+                },
               },
             ],
           },
@@ -2145,7 +2162,9 @@ describe('Alpona E-Commerce API (e2e)', () => {
         .set('Authorization', `Bearer ${salesToken}`)
         .send({ message: 'Will this send?' })
         .expect(503);
-      expect(String(notConfigured.body.message)).toContain('META_PAGE_ACCESS_TOKEN');
+      expect(String(notConfigured.body.message)).toContain(
+        'META_PAGE_ACCESS_TOKEN',
+      );
 
       // ...but staff can still record the reply as manually delivered.
       const loggedOnly = await request(app.getHttpServer())
@@ -2191,7 +2210,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
         .get(`/api/v1/social-inbox/${id}`)
         .set('Authorization', `Bearer ${salesToken}`)
         .expect(200);
-      expect(detail.body.messages.map((m: any) => m.direction)).toEqual(['INBOUND', 'OUTBOUND']);
+      expect(detail.body.messages.map((m: any) => m.direction)).toEqual([
+        'INBOUND',
+        'OUTBOUND',
+      ]);
       expect(detail.body.notes).toHaveLength(1);
 
       const products = await request(app.getHttpServer())
@@ -2303,7 +2325,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
                     verb: 'add',
                     comment_id: commentId,
                     post_id: 'e2e-post-await',
-                    from: { id: 'fb-user-await', name: 'Webhook Awaiting Lead' },
+                    from: {
+                      id: 'fb-user-await',
+                      name: 'Webhook Awaiting Lead',
+                    },
                     message: 'Do you have this in maroon?',
                   },
                 },
@@ -2329,7 +2354,10 @@ describe('Alpona E-Commerce API (e2e)', () => {
       const loggedReply = await request(app.getHttpServer())
         .post(`/api/v1/social-inbox/${webhookConversation.id}/reply`)
         .set('Authorization', `Bearer ${managerToken}`)
-        .send({ message: 'We will check and confirm.', deliveryMode: 'LOG_ONLY' })
+        .send({
+          message: 'We will check and confirm.',
+          deliveryMode: 'LOG_ONLY',
+        })
         .expect(201);
       expect(loggedReply.body.message.status).toBe('LOGGED');
       expect(loggedReply.body.conversation.awaitingReply).toBe(false);
@@ -2453,7 +2481,7 @@ describe('Alpona E-Commerce API (e2e)', () => {
         expect(successSpy).toHaveBeenCalledTimes(1);
         const [url, init] = successSpy.mock.calls[0] as [string, RequestInit];
         expect(url).toBe(
-          `https://graph.facebook.com/v23.0/${encodeURIComponent(inboundComment.externalId)}/comments`,
+          `https://graph.facebook.com/${metaGraphVersion}/${encodeURIComponent(inboundComment.externalId)}/comments`,
         );
         const sent = JSON.parse(String(init.body));
         expect(sent).toMatchObject({
@@ -2576,13 +2604,725 @@ describe('Alpona E-Commerce API (e2e)', () => {
         .get('/api/v1/social-inbox/templates')
         .set('Authorization', `Bearer ${salesToken}`)
         .expect(200);
-      expect(
-        afterDelete.body.some((tpl: any) => tpl.id === templateId),
-      ).toBe(false);
+      expect(afterDelete.body.some((tpl: any) => tpl.id === templateId)).toBe(
+        false,
+      );
       await request(app.getHttpServer())
         .delete(`/api/v1/social-inbox/templates/${templateId}`)
         .set('Authorization', `Bearer ${salesToken}`)
         .expect(404);
+    });
+  });
+
+  describe('Customer engagement (reviews, returns, newsletter, loyalty, email)', () => {
+    let adminToken = '';
+    let managerToken = '';
+    let salesToken = '';
+    let customerToken = '';
+    let loginSeq = 0;
+
+    const login = async (emailOrPhone: string, password: string) => {
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', `203.0.113.${loginSeq++}`)
+        .send({ emailOrPhone, password })
+        .expect(201);
+      return res.body.accessToken as string;
+    };
+
+    const placeCodOrder = async (outletId = 'out-dhanmondi') => {
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/checkout')
+        .send({
+          outletId,
+          items: [{ sku: 'PAN-JAM-NVY-M', quantity: 1 }],
+          paymentMethod: 'COD',
+          deliveryZoneId: 'zone-dhaka',
+          shippingAddress: {
+            name: 'Rahim Uddin',
+            phone: '01712345678',
+            division: 'Dhaka',
+            district: 'Dhaka',
+            upazila: 'Dhanmondi',
+            streetAddress: 'House 10, Road 5',
+          },
+        })
+        .expect(201);
+      return res.body.order as {
+        id: string;
+        orderNumber: string;
+        grandTotalPoisha: number;
+        status: string;
+      };
+    };
+
+    const advanceOrder = async (
+      orderId: string,
+      token: string,
+      statuses: string[],
+    ) => {
+      for (const status of statuses) {
+        await request(app.getHttpServer())
+          .patch(`/api/v1/orders/${orderId}/status`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ status })
+          .expect(200);
+      }
+    };
+
+    let deliveredOrder: {
+      id: string;
+      orderNumber: string;
+      grandTotalPoisha: number;
+    };
+    let gulshanDeliveredOrder: {
+      id: string;
+      orderNumber: string;
+      grandTotalPoisha: number;
+    };
+
+    beforeAll(async () => {
+      adminToken = await login('admin@alpona.com', 'Admin@1234');
+      managerToken = await login('manager@alpona.com', 'Manager@1234');
+      salesToken = await login('sales@alpona.com', 'Sales@1234');
+      customerToken = await login('rahim@example.com', 'Customer@1234');
+
+      deliveredOrder = await placeCodOrder('out-dhanmondi');
+      await advanceOrder(deliveredOrder.id, salesToken, [
+        'PACKED',
+        'DISPATCHED',
+        'DELIVERED',
+      ]);
+
+      gulshanDeliveredOrder = await placeCodOrder('out-gulshan');
+      await advanceOrder(gulshanDeliveredOrder.id, adminToken, [
+        'PACKED',
+        'DISPATCHED',
+        'DELIVERED',
+      ]);
+    });
+
+    it('reviews: create with verified-buyer flag, duplicate guard, moderation, seller reply and RBAC', async () => {
+      const initialPublic = await request(app.getHttpServer())
+        .get('/api/v1/reviews')
+        .query({ productId: 'prod-1' })
+        .expect(200);
+      expect(Array.isArray(initialPublic.body)).toBe(true);
+      expect(initialPublic.body.length).toBe(0);
+
+      const invalidRating = await request(app.getHttpServer())
+        .post('/api/v1/reviews')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({
+          productId: 'prod-1',
+          rating: 6,
+          comment: 'Rating out of range',
+        })
+        .expect(400);
+      expect(invalidRating.body).toBeDefined();
+
+      await request(app.getHttpServer())
+        .post('/api/v1/reviews')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ productId: 'prod-1', rating: 5, comment: 'a' })
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .post('/api/v1/reviews')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({
+          productId: 'prod-1',
+          rating: 5,
+          comment: 'Too many photos',
+          photoUrls: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+        })
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .post('/api/v1/reviews')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({
+          productId: 'prod-1',
+          rating: 5,
+          comment: 'Valid comment',
+          unknownField: true,
+        })
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .post('/api/v1/reviews')
+        .send({ productId: 'prod-1', rating: 5, comment: 'No auth' })
+        .expect(401);
+
+      const created = await request(app.getHttpServer())
+        .post('/api/v1/reviews')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({
+          productId: 'prod-1',
+          rating: 5,
+          comment: '  Excellent handloom finish  ',
+        })
+        .expect(201);
+      expect(created.body).toMatchObject({
+        productId: 'prod-1',
+        customerName: 'Rahim Uddin',
+        rating: 5,
+        comment: 'Excellent handloom finish',
+        isApproved: true,
+        verifiedPurchase: true,
+        photoUrls: [],
+      });
+      const reviewId = created.body.id as string;
+
+      const duplicate = await request(app.getHttpServer())
+        .post('/api/v1/reviews')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({
+          productId: 'prod-1',
+          rating: 4,
+          comment: 'Second review attempt',
+        })
+        .expect(409);
+      expect(String(duplicate.body.message)).toMatch(/already reviewed/i);
+
+      const publicList = await request(app.getHttpServer())
+        .get('/api/v1/reviews')
+        .query({ productId: 'prod-1' })
+        .expect(200);
+      expect(publicList.body).toHaveLength(1);
+      expect(publicList.body[0].id).toBe(reviewId);
+
+      await request(app.getHttpServer())
+        .get('/api/v1/reviews/admin')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .get('/api/v1/reviews/admin')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(403);
+
+      const adminList = await request(app.getHttpServer())
+        .get('/api/v1/reviews/admin')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .expect(200);
+      expect(adminList.body.some((r: any) => r.id === reviewId)).toBe(true);
+      expect(adminList.body[0].productName).toBeTruthy();
+
+      const hidden = await request(app.getHttpServer())
+        .patch(`/api/v1/reviews/${reviewId}/approval`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ isApproved: false })
+        .expect(200);
+      expect(hidden.body.isApproved).toBe(false);
+
+      const afterHide = await request(app.getHttpServer())
+        .get('/api/v1/reviews')
+        .query({ productId: 'prod-1' })
+        .expect(200);
+      expect(afterHide.body).toHaveLength(0);
+
+      const pendingOnly = await request(app.getHttpServer())
+        .get('/api/v1/reviews/admin')
+        .query({ status: 'pending' })
+        .set('Authorization', `Bearer ${managerToken}`)
+        .expect(200);
+      expect(pendingOnly.body.some((r: any) => r.id === reviewId)).toBe(true);
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/reviews/${reviewId}/approval`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ isApproved: true })
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/reviews/${reviewId}/reply`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ reply: '   ' })
+        .expect(400);
+      await request(app.getHttpServer())
+        .post(`/api/v1/reviews/${reviewId}/reply`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ reply: 'Not allowed' })
+        .expect(403);
+
+      const replied = await request(app.getHttpServer())
+        .post(`/api/v1/reviews/${reviewId}/reply`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ reply: '  Thank you for shopping with Alpona!  ' })
+        .expect(201);
+      expect(replied.body.sellerReply).toBe(
+        'Thank you for shopping with Alpona!',
+      );
+
+      const afterReply = await request(app.getHttpServer())
+        .get('/api/v1/reviews')
+        .query({ productId: 'prod-1' })
+        .expect(200);
+      expect(afterReply.body[0].sellerReply).toBe(
+        'Thank you for shopping with Alpona!',
+      );
+
+      await request(app.getHttpServer())
+        .delete(`/api/v1/reviews/${reviewId}`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(403);
+      const deleted = await request(app.getHttpServer())
+        .delete(`/api/v1/reviews/${reviewId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(deleted.body).toEqual({ deleted: true });
+      await request(app.getHttpServer())
+        .delete(`/api/v1/reviews/${reviewId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(404);
+    });
+
+    it('returns: eligibility, ownership, duplicate guard, transitions, outlet scoping and audit trail', async () => {
+      const undelivered = await placeCodOrder('out-dhanmondi');
+      await request(app.getHttpServer())
+        .post('/api/v1/returns')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ orderId: undelivered.id, reason: 'Order is not delivered yet' })
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .post('/api/v1/returns')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ orderId: deliveredOrder.id, reason: 'ab' })
+        .expect(400);
+      await request(app.getHttpServer())
+        .post('/api/v1/returns')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({
+          orderId: deliveredOrder.id,
+          reason: 'Invalid type value',
+          requestType: 'REFUND',
+        })
+        .expect(400);
+
+      const foreignReturn = await request(app.getHttpServer())
+        .post('/api/v1/returns')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({
+          orderId: deliveredOrder.id,
+          reason: 'Staff cannot claim ownership',
+        })
+        .expect(403);
+      expect(foreignReturn.body).toBeDefined();
+
+      const created = await request(app.getHttpServer())
+        .post('/api/v1/returns')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({
+          orderId: deliveredOrder.id,
+          reason: 'Size is too small for me',
+          requestType: 'RETURN',
+        })
+        .expect(201);
+      expect(created.body).toMatchObject({
+        orderId: deliveredOrder.id,
+        orderNumber: deliveredOrder.orderNumber,
+        customerName: 'Rahim Uddin',
+        type: 'RETURN',
+        status: 'REQUESTED',
+        reason: 'Size is too small for me',
+      });
+      const returnId = created.body.id as string;
+
+      const duplicate = await request(app.getHttpServer())
+        .post('/api/v1/returns')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ orderId: deliveredOrder.id, reason: 'Second active request' })
+        .expect(409);
+      expect(String(duplicate.body.message)).toMatch(/already exists/i);
+
+      const customerList = await request(app.getHttpServer())
+        .get('/api/v1/returns')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(200);
+      expect(customerList.body.some((r: any) => r.id === returnId)).toBe(true);
+
+      const salesList = await request(app.getHttpServer())
+        .get('/api/v1/returns')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(salesList.body.some((r: any) => r.id === returnId)).toBe(true);
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${returnId}/status`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ status: 'APPROVED' })
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${returnId}/status`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ status: 'REFUNDED' })
+        .expect(400);
+
+      const underReview = await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${returnId}/status`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ status: 'UNDER_REVIEW', adminNotes: 'Checking product photos' })
+        .expect(200);
+      expect(underReview.body).toMatchObject({
+        status: 'UNDER_REVIEW',
+        adminNotes: 'Checking product photos',
+      });
+
+      const approved = await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${returnId}/status`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ status: 'APPROVED' })
+        .expect(200);
+      expect(approved.body.status).toBe('APPROVED');
+      expect(approved.body.adminNotes).toBe('Checking product photos');
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${returnId}/status`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ status: 'EXCHANGED' })
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${returnId}/status`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ status: 'PICKUP_SCHEDULED' })
+        .expect(200);
+      await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${returnId}/status`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ status: 'RECEIVED' })
+        .expect(200);
+      await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${returnId}/status`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ status: 'REFUND_PENDING' })
+        .expect(200);
+      const refunded = await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${returnId}/status`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ status: 'REFUNDED', adminNotes: 'Refunded via bKash' })
+        .expect(200);
+      expect(refunded.body).toMatchObject({
+        status: 'REFUNDED',
+        adminNotes: 'Refunded via bKash',
+      });
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${returnId}/status`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ status: 'APPROVED' })
+        .expect(400);
+
+      const audits = await db.rows(
+        `SELECT action FROM audit_logs
+         WHERE action = 'RETURN_STATUS_UPDATE' AND resource_id = $1`,
+        [returnId],
+      );
+      expect(audits.length).toBeGreaterThanOrEqual(6);
+
+      // Exchange flow at a different outlet: Dhanmondi staff must not see or update it.
+      const exchange = await request(app.getHttpServer())
+        .post('/api/v1/returns')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({
+          orderId: gulshanDeliveredOrder.id,
+          reason: 'Would like a different colour',
+          requestType: 'EXCHANGE',
+        })
+        .expect(201);
+      expect(exchange.body.type).toBe('EXCHANGE');
+      const exchangeId = exchange.body.id as string;
+
+      const salesScoped = await request(app.getHttpServer())
+        .get('/api/v1/returns')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(200);
+      expect(salesScoped.body.some((r: any) => r.id === exchangeId)).toBe(
+        false,
+      );
+
+      const adminScoped = await request(app.getHttpServer())
+        .get('/api/v1/returns')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(adminScoped.body.some((r: any) => r.id === exchangeId)).toBe(true);
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${exchangeId}/status`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ status: 'APPROVED' })
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${exchangeId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: 'APPROVED' })
+        .expect(200);
+      await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${exchangeId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: 'REFUND_PENDING' })
+        .expect(400);
+      await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${exchangeId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: 'EXCHANGE_PENDING' })
+        .expect(200);
+      const exchanged = await request(app.getHttpServer())
+        .patch(`/api/v1/returns/${exchangeId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: 'EXCHANGED' })
+        .expect(200);
+      expect(exchanged.body.status).toBe('EXCHANGED');
+    });
+
+    it('newsletter: subscribe, duplicate flag, validation and admin RBAC', async () => {
+      const sub = await request(app.getHttpServer())
+        .post('/api/v1/newsletter')
+        .send({ email: '  Reader.One@Example.com ' })
+        .expect(201);
+      expect(sub.body).toMatchObject({
+        email: 'reader.one@example.com',
+        alreadySubscribed: false,
+      });
+      const subId = sub.body.id as string;
+
+      const repeat = await request(app.getHttpServer())
+        .post('/api/v1/newsletter')
+        .send({ email: 'READER.ONE@example.com' })
+        .expect(201);
+      expect(repeat.body).toMatchObject({
+        id: subId,
+        email: 'reader.one@example.com',
+        alreadySubscribed: true,
+      });
+
+      await request(app.getHttpServer())
+        .post('/api/v1/newsletter')
+        .send({ email: 'not-an-email' })
+        .expect(400);
+      await request(app.getHttpServer())
+        .post('/api/v1/newsletter')
+        .send({ email: `${'a'.repeat(250)}@example.com` })
+        .expect(400);
+      await request(app.getHttpServer())
+        .post('/api/v1/newsletter')
+        .send({ email: 'valid@example.com', extra: 'nope' })
+        .expect(400);
+
+      const adminList = await request(app.getHttpServer())
+        .get('/api/v1/newsletter/admin')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .expect(200);
+      expect(adminList.body).toHaveLength(1);
+      expect(adminList.body[0].id).toBe(subId);
+      expect(adminList.body[0].alreadySubscribed).toBeUndefined();
+
+      await request(app.getHttpServer())
+        .get('/api/v1/newsletter/admin')
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .delete(`/api/v1/newsletter/admin/${subId}`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .expect(403);
+
+      const deleted = await request(app.getHttpServer())
+        .delete(`/api/v1/newsletter/admin/${subId}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .expect(200);
+      expect(deleted.body).toEqual({ deleted: true });
+
+      const afterDelete = await request(app.getHttpServer())
+        .get('/api/v1/newsletter/admin')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(afterDelete.body).toHaveLength(0);
+      await request(app.getHttpServer())
+        .delete(`/api/v1/newsletter/admin/${subId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(404);
+    });
+
+    it('loyalty: COD collection awards points once, /loyalty/me sums ledger, refund reverses', async () => {
+      const initial = await request(app.getHttpServer())
+        .get('/api/v1/loyalty/me')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(200);
+      const baselinePoints = Number(initial.body.points);
+      const baselineEntries = initial.body.entries.length as number;
+      expect(Array.isArray(initial.body.entries)).toBe(true);
+
+      await request(app.getHttpServer()).get('/api/v1/loyalty/me').expect(401);
+
+      const order = await placeCodOrder('out-dhanmondi');
+      const expectedPoints = Math.floor(order.grandTotalPoisha / 10000);
+      expect(expectedPoints).toBeGreaterThan(0);
+
+      // COD is not paid yet: no points until collection.
+      const beforeCollect = await request(app.getHttpServer())
+        .get('/api/v1/loyalty/me')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(200);
+      expect(beforeCollect.body.points).toBe(baselinePoints);
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/orders/${order.id}/collect-cod`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ amountPoisha: order.grandTotalPoisha })
+        .expect(403);
+
+      const collected = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${order.id}/collect-cod`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({ amountPoisha: order.grandTotalPoisha })
+        .expect(201);
+      expect(collected.body.paymentStatus).toBe('PAID');
+
+      const afterCollect = await request(app.getHttpServer())
+        .get('/api/v1/loyalty/me')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(200);
+      expect(afterCollect.body.points).toBe(baselinePoints + expectedPoints);
+      expect(afterCollect.body.entries).toHaveLength(baselineEntries + 1);
+      const paidEntry = afterCollect.body.entries.find(
+        (e: any) => e.orderId === order.id && e.reason === 'ORDER_PAID',
+      );
+      expect(paidEntry).toBeDefined();
+      expect(paidEntry.points).toBe(expectedPoints);
+
+      // Collecting/settling the same order again must not double-credit.
+      await request(app.getHttpServer())
+        .post(`/api/v1/orders/${order.id}/collect-cod`)
+        .set('Authorization', `Bearer ${salesToken}`)
+        .send({})
+        .expect(201);
+      const afterRepeat = await request(app.getHttpServer())
+        .get('/api/v1/loyalty/me')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(200);
+      expect(afterRepeat.body.points).toBe(baselinePoints + expectedPoints);
+      expect(afterRepeat.body.entries).toHaveLength(baselineEntries + 1);
+
+      // Full refund reverses the awarded points once.
+      const refund = await request(app.getHttpServer())
+        .post(`/api/v1/orders/${order.id}/refund`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          amountPoisha: order.grandTotalPoisha,
+          reason: 'E2E full refund',
+          restock: true,
+        })
+        .expect(201);
+      expect(refund.body).toBeDefined();
+
+      const afterRefund = await request(app.getHttpServer())
+        .get('/api/v1/loyalty/me')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(200);
+      expect(afterRefund.body.points).toBe(baselinePoints);
+      expect(afterRefund.body.entries).toHaveLength(baselineEntries + 2);
+      const refundEntry = afterRefund.body.entries.find(
+        (e: any) => e.orderId === order.id && e.reason === 'ORDER_REFUNDED',
+      );
+      expect(refundEntry).toBeDefined();
+      expect(refundEntry.points).toBe(-expectedPoints);
+
+      // Second full refund must be rejected (already fully refunded), ledger stays unchanged.
+      await request(app.getHttpServer())
+        .post(`/api/v1/orders/${order.id}/refund`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ amountPoisha: 100, reason: 'Duplicate refund attempt' })
+        .expect(400);
+      const afterDupRefund = await request(app.getHttpServer())
+        .get('/api/v1/loyalty/me')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(200);
+      expect(afterDupRefund.body.points).toBe(baselinePoints);
+      expect(afterDupRefund.body.entries).toHaveLength(baselineEntries + 2);
+    });
+
+    it('email notifications: safe status payload, RBAC, test endpoint and log-mode delivery', async () => {
+      const savedEnv = {
+        MAIL_PROVIDER: process.env.MAIL_PROVIDER,
+        MAIL_LOG_ONLY: process.env.MAIL_LOG_ONLY,
+        RESEND_API_KEY: process.env.RESEND_API_KEY,
+        MAIL_API_KEY: process.env.MAIL_API_KEY,
+        MAIL_FROM: process.env.MAIL_FROM,
+      };
+      delete process.env.MAIL_PROVIDER;
+      delete process.env.MAIL_LOG_ONLY;
+      delete process.env.RESEND_API_KEY;
+      delete process.env.MAIL_API_KEY;
+      try {
+        const status = await request(app.getHttpServer())
+          .get('/api/v1/notifications/email/status')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        expect(status.body).toEqual({
+          enabled: false,
+          mode: 'disabled',
+          provider: 'disabled',
+          from: '',
+        });
+        expect(JSON.stringify(status.body)).not.toMatch(
+          /apiKey|resend|secret/i,
+        );
+
+        for (const token of [managerToken, salesToken, customerToken]) {
+          await request(app.getHttpServer())
+            .get('/api/v1/notifications/email/status')
+            .set('Authorization', `Bearer ${token}`)
+            .expect(403);
+          await request(app.getHttpServer())
+            .post('/api/v1/notifications/email/test')
+            .set('Authorization', `Bearer ${token}`)
+            .send({ to: 'qa@example.com' })
+            .expect(403);
+        }
+
+        await request(app.getHttpServer())
+          .post('/api/v1/notifications/email/test')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ to: 'not-an-email' })
+          .expect(400);
+
+        const disabledSend = await request(app.getHttpServer())
+          .post('/api/v1/notifications/email/test')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ to: 'qa@example.com' })
+          .expect(201);
+        expect(disabledSend.body).toMatchObject({
+          ok: false,
+          mode: 'disabled',
+        });
+
+        process.env.MAIL_PROVIDER = 'log';
+        const logStatus = await request(app.getHttpServer())
+          .get('/api/v1/notifications/email/status')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        expect(logStatus.body).toMatchObject({
+          enabled: true,
+          mode: 'log',
+          provider: 'log',
+          from: 'Alpona <no-reply@alpona.local>',
+        });
+
+        const logSend = await request(app.getHttpServer())
+          .post('/api/v1/notifications/email/test')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ to: 'qa@example.com' })
+          .expect(201);
+        expect(logSend.body).toMatchObject({ ok: true, mode: 'log' });
+      } finally {
+        for (const [key, value] of Object.entries(savedEnv)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
     });
   });
 });
